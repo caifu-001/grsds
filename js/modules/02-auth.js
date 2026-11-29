@@ -1050,19 +1050,34 @@ async function ctMergeDupContact(drop,keep,newName){
     for(var i=0;i<arr.length;i++)if(String(arr[i]&&arr[i].id)===String(drop.id)){ix=i;break}
     if(ix>=0)arr.splice(ix,1);
   });
+  // 联系人索引按 allContacts 数组引用缓存，数组被 splice 后这个引用没变（原地改），
+  // 必须显式失效，否则 contactById(占位id) 仍返回旧行、项目 chip 仍显示旧名。
+  _contactByIdIdx=null;_contactByIdSrc=null;
 
-  // 3) 项目里的甲方负责人 / 中标人引用改指保留行（clients.projects JSON，含嵌套分包）
-  try{
-    var cli=(allClients||[]).filter(function(x){return String(x.id)===String(keep.client_id)})[0];
-    if(cli){
+  // 3) 「近期项目」里甲方负责人 / 中标人的关联改指保留行。
+  //    ⚠ 不依赖 allClients 缓存（360 场景 / 客户未加载全时缓存里没有这一行）——
+  //    直接从数据库现读该客户的 projects，改完再回写，最后同步内存里的客户行。
+  var cidOfClient=String(keep.client_id||drop.client_id||'');
+  if(cidOfClient){
+    try{
+      var raw=null;
+      var q=await sb.from('clients').select('id,projects').eq('id',cidOfClient).limit(1);
+      if(q&&!q.error&&q.data&&q.data.length)raw=q.data[0].projects;
+      if(raw==null){
+        var cliMem=(allClients||[]).filter(function(x){return String(x.id)===cidOfClient})[0];
+        raw=cliMem?cliMem.projects:null;
+      }
       var projs=[];
-      try{projs=JSON.parse(cli.projects||'[]');if(!Array.isArray(projs))projs=[]}catch(e){projs=[]}
+      try{projs=JSON.parse(raw||'[]');if(!Array.isArray(projs))projs=[]}catch(e){projs=[]}
       var from=String(drop.id),to=String(keep.id),changed=false;
+      // 联系人 id 字段全集：甲方负责人（新/旧格式）+ 中标人姓名/电话；
+      // bidder_client_id 是「客户 id」不是联系人 id，绝不能改。
+      var ID_KEYS={cid:1,contact_id:1,phone_contact_id:1,client_owner_contact_id:1,bidder_contact_id:1,bidder_phone_contact_id:1};
       var walk=function(o){
         if(Array.isArray(o)){o.forEach(walk);return}
         if(!o||typeof o!=='object')return;
         for(var k in o)if(Object.prototype.hasOwnProperty.call(o,k)){
-          if(k==='cid'||k==='contact_id'||k==='phone_contact_id'){
+          if(ID_KEYS[k]){
             if(from&&String(o[k]==null?'':o[k])===from){
               o[k]=to;changed=true;
               // 负责人 chip 上的名字也是占位号码 → 一并换成真名
@@ -1072,13 +1087,22 @@ async function ctMergeDupContact(drop,keep,newName){
         }
       };
       walk(projs);
-      if(changed){
-        var rw=await safeWriteById('clients','update',{projects:JSON.stringify(projs),updated_at:new Date().toISOString()},cli.id);
-        if(rw.hit)cli.projects=JSON.stringify(projs);
-        else console.warn('[merge] 项目引用回写失败',rw.error);
+      // 旧格式单串 client_owner 也带号码 → 顺手换成真名
+      for(var pi=0;pi<projs.length;pi++){
+        var p=projs[pi];
+        if(p&&String(p.client_owner||'').trim()===String(drop.name||'').trim()){
+          p.client_owner=keep.name;changed=true;
+        }
       }
-    }
-  }catch(e){console.warn('[merge] 项目引用迁移异常',e)}
+      if(changed){
+        var rw=await safeWriteById('clients','update',{projects:JSON.stringify(projs)},cidOfClient);
+        if(rw.hit){
+          var cliMem2=(allClients||[]).filter(function(x){return String(x.id)===cidOfClient})[0];
+          if(cliMem2)cliMem2.projects=JSON.stringify(projs);
+        }else console.warn('[merge] 项目引用回写失败',rw.error);
+      }
+    }catch(e){console.warn('[merge] 项目引用迁移异常',e)}
+  }
   return {ok:true};
 }
 /**
