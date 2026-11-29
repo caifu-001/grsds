@@ -509,6 +509,11 @@ function c360FoldAll(kind){
 
 function renderClient360Contacts(c){
   var contacts=allContacts.filter(function(co){return co.client_id===c.id});
+  // 真名核对提示（2026-11-28 用户要求）：
+  // 对「姓名不可信」的行（号码占位 / 王老师 / 联系人）按同号去线索池捞一次姓名，
+  // 捞回来只做提示，绝不自动改。缓存按客户维度，失败即静默降级为「库内同号」提示。
+  c360PrefetchLeadNames(c,contacts);
+  var _nmIdx=c360MobileNameIdx();
   var html='';
   if(contacts.length===0)html='<div class="empty" style="padding:40px">暂无联系人</div>';
   else{
@@ -523,6 +528,25 @@ function renderClient360Contacts(c){
       var ctAi=aiCtOf(co);
       var aiCt=ctAi?aiMarkHtml(ctAi):'';
       var muCt=multiUnitMarkHtml(co);
+      var phCt=ctPlaceholderMarkHtml(co);
+      var cfCt=ctConfirmMarkHtml(co);
+      var ofCt=ctOfficeMarkHtml(co);
+      // 疑似单位办公电话：同客户下一号多名的特殊情况，可标注/取消
+      var ofBtn=ctOfficeOf(co)
+        ?'<button onclick="event.stopPropagation();toggleOffice360(\''+co.id+'\')" class="c360-ct-office is-on" title="点击取消「单位办公电话」标记">📞 取消办公电话</button>'
+        :'<button onclick="event.stopPropagation();toggleOffice360(\''+co.id+'\')" class="c360-ct-office" title="同一号码对应多个姓名？标为单位办公电话，系统不再按错挂/冲突提示">📞 疑似单位办公电话</button>';
+      // 真名提示：同号查到更完整的姓名（王老师 → 王海）或同号另挂别人姓名
+      var nh=c360NameHintOf(co,_nmIdx);
+      // 已标注「单位办公电话」→ 同号多名是多人共用的正常特殊情况，
+      // 豁免「可能挂错人」的冲突提示；补真名提示（fill）仍保留。
+      if(nh&&nh.mode==='conflict'&&ctOfficeOf(co))nh=null;
+      var nhBtn=nh
+        ?'<button type="button" class="c360-ct-hint'+(nh.mode==='conflict'?' is-conflict':'')+'" onclick="event.stopPropagation();c360NameHintToggle(\''+co.id+'\')" title="系统按同号查到的姓名线索，点开核对；不会自动改，你点了才落库">🔎 '+(nh.mode==='conflict'?'同号另有「':'疑似真名「')+h(nh.items[0].name)+'」</button>'
+        :'';
+      // 未审核的 AI 行给一个确认按钮：点一下就等于「这行我认过了」，转成人工保护
+      var cfBtn=(ctIsAiRow(co)&&!ctConfirmedOf(co))
+        ?'<button onclick="event.stopPropagation();confirmContact360(\''+co.id+'\')" class="c360-ct-confirm" title="核对无误后点这里，这条将按手工录入的数据保护">✅ 确认</button>'
+        :'';
       if(co.birthday){var bdDate=new Date(co.birthday);if(!isNaN(bdDate.getTime()))bd='<span style="font-size:11px;color:var(--warning)">🎂 '+bdDate.toLocaleDateString('zh-CN')+'</span>'}
       var rel=co.relationship_to?'<span style="font-size:11px;color:var(--text3)">关系: '+h(co.relationship_to)+'</span>':'';
       // 号码字段兼容两种历史写法（JSON 数组 / 「023-123 / 138…」纯串），
@@ -540,11 +564,15 @@ function renderClient360Contacts(c){
       html+='<div class="c360-contact-item c360-fold'+(_cOpen?'':' collapsed')+'" data-kind="ct" data-fold="'+_cKey+'">';
       html+='<div class="c360-fold-head" onclick="c360FoldToggle(this)">'
         +'<span class="c360-fold-caret">'+(_cOpen?'▾':'▸')+'</span>'
-        +'<span class="c360-fold-title c360-contact-name">'+h(co.name||'未命名')+dm+aiCt+muCt+'</span>'
+        +'<span class="c360-fold-title c360-contact-name">'+h(co.name||'未命名')+dm+aiCt+muCt+phCt+cfCt+ofCt+'</span>'
         +'<span class="c360-fold-sum">'+h(_cSum.join(' · '))+'</span>'
+        +nhBtn
+        +cfBtn
+        +ofBtn
         +'<button onclick="event.stopPropagation();transferFrom360(\''+co.id+'\')" style="font-size:11px;color:var(--primary);border:1px solid var(--primary);border-radius:12px;background:transparent;padding:2px 10px;cursor:pointer;flex-shrink:0">转移</button>'
         +'</div>';
       html+='<div class="c360-fold-body">';
+      if(nh)html+=c360NameHintPanel(co,nh);
       html+='<div class="c360-contact-info">';
       if(co.dept)html+='<span>🏢 '+h(co.dept)+'</span>';
       if(co.position)html+='<span>💼 '+h(co.position)+'</span>';
@@ -559,6 +587,161 @@ function renderClient360Contacts(c){
     html+='</div>';
   }
   document.getElementById('c360-body').innerHTML=html;
+}
+
+/**
+ * 客户 360 · 联系人「✅ 确认」：与客户表单里的 ctConfirm 同一套语义。
+ * 确认后写 〔已人工确认·日期〕 到 notes，这条之后按手工录入数据保护。
+ */
+async function confirmContact360(id){
+  var co=(allContacts||[]).filter(function(x){return String(x.id)===String(id)})[0];
+  if(!co)return;
+  if(ctConfirmedOf(co))return;
+  var okToGo=await uiConfirm(
+    '确认这条联系人信息无误？\n\n确认后按你自己手工录入的数据保护：后续 AI 采集不会再改它的姓名、号码和备注。',
+    {okText:'确认无误',danger:false}
+  );
+  if(!okToGo)return;
+  var nn=ctConfirmNote(co.notes);
+  var w=await safeWriteContacts('update',{notes:nn},co.id);
+  if(!w.hit){showToast('确认失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
+  co.notes=nn;
+  showToast('已确认，这条不会再被自动采集修改');
+  switchClient360Tab('contacts');
+}
+
+/**
+ * 客户 360 · 联系人「📞 疑似单位办公电话」标注（2026-11-29 用户要求）。
+ * 与客户表单里的 ctToggleOffice 同一套语义：toggle 写 notes，即时 PATCH。
+ */
+async function toggleOffice360(id){
+  var co=(allContacts||[]).filter(function(x){return String(x.id)===String(id)})[0];
+  if(!co)return;
+  var on=!ctOfficeOf(co);
+  var nn=on?ctOfficeNote(co.notes):ctClearOfficeNote(co.notes);
+  if(nn===String(co.notes==null?'':co.notes))return;
+  var w=await safeWriteContacts('update',{notes:nn},co.id);
+  if(!w.hit){showToast('标注失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
+  co.notes=nn;
+  showToast(on?'已标注「单位办公电话」，不再按错挂/冲突提示':'已取消办公电话标记');
+  switchClient360Tab('contacts');
+}
+
+/* ==========================================================================
+   真名核对提示（2026-11-28 用户要求）
+   用户原话：「如果（查到）真名，即使我确认过的也可能不准，比如『王老师』，
+             真名可能叫『王海』，后续你查到了要给我提示让我确认。」
+   实现口径：
+     · 查询来源只有两种，都要「同手机号」才认：库内其它联系人、线索池；
+       座机不参与（单位总机一号挂多人是常态，会把别人的名字贴过来）。
+     · 只提示，不写库。用户点「用这个」才 PATCH，且留痕写进备注；
+       点「忽略」只记 localStorage，不动任何表。
+   ========================================================================== */
+var c360LeadNameCache={};        // 客户id -> 线索池同号行
+var c360LeadNamePending={};
+var _c360NmIdx=null,_c360NmIdxSrc=null;
+
+/** 手机号→真名索引，allContacts 换了引用才重建（全库 4500+ 行，不能每次渲染都扫） */
+function c360MobileNameIdx(){
+  if(_c360NmIdxSrc!==allContacts){_c360NmIdx=ctMobileNameIndex(allContacts);_c360NmIdxSrc=allContacts}
+  return _c360NmIdx;
+}
+/** 单个联系人 → {mode:'fill'|'conflict', items:[...]}；没有可提示内容返回 null */
+function c360NameHintOf(co,idx){
+  try{
+    var a=ctNameCandidatesFromIndex(co,idx||c360MobileNameIdx());
+    // 真名行只查库内（防线索池把同号别人的名字贴上来），姓名不可信的行才查线索池
+    var b=ctNameCandidatesFromLeads(co,c360LeadNameCache[co.client_id]||[]);
+    var items=ctVisibleNameCands(co,ctMergeNameCandidates(a,b)).filter(function(t){return !ctNameHintMuted(co.id,t.name)});
+    if(!items.length)return null;
+    return {mode:ctNameKind(co)==='real'?'conflict':'fill',kind:ctNameKind(co),items:items};
+  }catch(e){return null}
+}
+/** 按当前客户联系人的手机号，去线索池捞一次姓名（只捞姓名不可信的行） */
+async function c360PrefetchLeadNames(c,contacts){
+  if(!c||!c.id||!contacts||!contacts.length)return;
+  var id=c.id;
+  if(c360LeadNameCache[id]!==undefined||c360LeadNamePending[id])return;
+  var mobs=[];
+  for(var i=0;i<contacts.length;i++){
+    if(ctNameKind(contacts[i])==='real')continue;
+    var ms=ctRowMobiles(contacts[i]);
+    for(var j=0;j<ms.length;j++)if(mobs.indexOf(ms[j])<0)mobs.push(ms[j]);
+  }
+  if(!mobs.length){c360LeadNameCache[id]=[];return}
+  c360LeadNamePending[id]=1;
+  var or=mobs.slice(0,10).map(function(m){
+    return 'contact_mobile.ilike.*'+m+'*,contact_phone.ilike.*'+m+'*';
+  }).join(',');
+  var rows=[];
+  try{
+    var r=await sb.from('lead_pool')
+      .select('contact_name,contact_mobile,contact_phone,source_url,project_name')
+      .eq('company_id',currentCompanyId).or(or).limit(200);
+    if(r&&r.data)rows=r.data;
+  }catch(e){rows=[]}
+  c360LeadNameCache[id]=rows;
+  delete c360LeadNamePending[id];
+  if(c360ClientId===id&&c360ActiveTab==='contacts'){
+    var cc=allClients.find(function(x){return x.id===id});
+    if(cc)renderClient360Contacts(cc);
+  }
+}
+/** 候选面板（默认隐藏，点 🔎 徽标展开） */
+function c360NameHintPanel(co,nh){
+  var tip=nh.mode==='conflict'
+    ?'⚠ 同一个手机号在别处挂着另一个姓名，可能挂错人，也可能换人了'
+    :'📱 这个号码查到了更完整的姓名';
+  var rows=nh.items.slice(0,6).map(function(t){
+    var src=(t.froms||[]).join(' · ');
+    return '<div class="cthp-row">'
+      +'<div class="cthp-main"><span class="cthp-name">'+h(t.name)+'</span>'
+        +(t.strong?'<span class="cthp-tag">'+(nh.kind==='honorific'?'同姓匹配':'同号命中')+'</span>':'')
+        +(src?'<span class="cthp-src">'+h(src)+'</span>':'')
+      +'</div>'
+      +(t.why?'<div class="cthp-why">'+h(String(t.why).slice(0,60))+'</div>':'')
+      +'<div class="cthp-ops">'
+        +(t.url?'<a class="cthp-link" href="'+h(t.url)+'" target="_blank" rel="noopener" onclick="event.stopPropagation()">查看原文</a>':'')
+        +'<button type="button" class="cthp-use" onclick="event.stopPropagation();c360AdoptName(\''+co.id+'\',\''+jsStr(t.name)+'\',\''+jsStr(t.url||'')+'\')">用这个</button>'
+        +'<button type="button" class="cthp-mute" onclick="event.stopPropagation();c360MuteNameHint(\''+co.id+'\',\''+jsStr(t.name)+'\')">忽略</button>'
+      +'</div></div>';
+  }).join('');
+  return '<div class="c360-ct-hint-panel hidden" id="cthp-'+h(co.id)+'">'
+    +'<div class="cthp-head">'+h(tip)+'<span class="cthp-note">不会自动改，你点「用这个」才落库</span></div>'
+    +rows
+    +'<div class="cthp-foot">当前姓名：<b>'+h(co.name||'（空）')+'</b>'
+      +(ctConfirmedOf(co)?' · 已人工确认，系统永不自动修改':'')
+    +'</div></div>';
+}
+function c360NameHintToggle(id){
+  var p=document.getElementById('cthp-'+id);
+  if(!p)return;
+  // 条目收起时面板在 fold-body 里看不到，点徽标顺手把条目展开
+  var item=p.closest?p.closest('.c360-contact-item'):null;
+  if(item&&item.classList.contains('collapsed')&&p.classList.contains('hidden')){
+    item.classList.remove('collapsed');
+    var caret=item.querySelector('.c360-fold-caret');
+    if(caret)caret.textContent='▾';
+  }
+  p.classList.toggle('hidden');
+}
+/**
+ * 采纳真名：唯一的改姓名入口，必须用户亲自点。
+ * 具体落库/留痕/摘占位标记都在 02-auth 的 ctAdoptNameFor() 里，360 与客户表单共用一套。
+ */
+async function c360AdoptName(id,name,url){
+  var co=(allContacts||[]).filter(function(x){return String(x.id)===String(id)})[0];
+  if(!co)return;
+  var done=await ctAdoptNameFor(co,name,url||'');
+  if(!done)return;
+  showToast('已改成「'+co.name+'」，留痕写在备注里');
+  switchClient360Tab('contacts');
+}
+/** 忽略某条候选：只记本地，不动库 */
+function c360MuteNameHint(id,name){
+  ctMuteNameHint(id,name);
+  var c=allClients.find(function(x){return x.id===c360ClientId});
+  if(c)renderClient360Contacts(c);
 }
 
 function renderClient360Orders(c){
@@ -2065,6 +2248,7 @@ function onLeadCompanyInput(){
   if(!val||val.length<1){dd.classList.add('hidden');leadCompSuggList=[];leadCompSuggIdx=-1;return}
   // 客户库懒加载
   if(!allClients||!allClients.length){
+    // 联想列表按名称排更顺手；客户页的顺序由 renderList() 显式排序兜底，不受这里影响
     sb.from('clients').select('*').eq('company_id',currentCompanyId).order('name').then(function(r){if(r.data){allClients=r.data;onLeadCompanyInput()}});
     return;
   }

@@ -119,6 +119,15 @@ async function callAdmin(op,table,opts){
 // opts.allowProxy 默认 true；false 表示只直连并如实上报，绝不回退代理
 async function safeWriteById(table,op,payload,ids,opts){
   opts=opts||{};
+  // 「最近修改」排序依赖 clients.updated_at：客户本体、归类、联系人计数、项目回写、
+  // 回收站等都走这里，统一刷新时间戳，改完才会排到前面。调用方自带 updated_at 时以它为准；
+  // 复制一份再改，不污染调用方随后用来更新本地缓存的那个对象。
+  if(table==='clients'&&op==='update'&&payload&&typeof payload==='object'&&!Array.isArray(payload)&&payload.updated_at===undefined){
+    var _p={};
+    for(var _pk in payload)if(Object.prototype.hasOwnProperty.call(payload,_pk))_p[_pk]=payload[_pk];
+    _p.updated_at=new Date().toISOString();
+    payload=_p;
+  }
   var col=opts.col||'id',allowProxy=opts.allowProxy!==false;
   ids=Array.isArray(ids)?ids.filter(Boolean):(ids==null?[]:[ids]);
   if(!ids.length)return{hit:0,via:'none',error:null};

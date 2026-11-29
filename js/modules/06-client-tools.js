@@ -440,8 +440,12 @@ async function saveClient(){
     if(landlines.length>0)cd.landline=JSON.stringify(landlines);
     // 兼职多个单位：勾选/取消都同步进备注，只动这一个分段，
     // AI 前缀（aiCtOf 要 ^AI导入）与「· 公告:url」幂等标记必须原样保留
+    var _curNotes=String(co.notes==null?'':co.notes);
     var _muNotes=ctNotesWithMulti(co.notes,ctMultiOn(co));
-    if(_muNotes!==String(co.notes==null?'':co.notes))cd.notes=_muNotes;
+    if(_muNotes!==_curNotes)cd.notes=_muNotes;
+    // 本次新建的行要把 notes 一起写进去（AI导入前缀 / 号码占位标记 / 〔已人工确认〕都在里面）；
+    // 编辑已有行时不动 notes —— 那是采集端和审核按钮的地盘，随表单保存覆盖会丢证据链接和审核标记。
+    if(co._new&&_curNotes&&!cd.notes)cd.notes=_curNotes;
     dbg('save cd',i,cd);
     if(co._new){
       cd.company_id=currentCompanyId;

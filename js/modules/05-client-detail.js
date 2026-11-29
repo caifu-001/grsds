@@ -186,6 +186,46 @@ function orderPageSize(){
   if(_orderPageSizeOverride>0)return _orderPageSizeOverride;
   return window.innerWidth<768?12:24;
 }
+// === 客户排序：默认「最近修改」排前面 ============================
+// 数据库查询已按 updated_at.desc，但 allClients 可能被缓存、其它页面的懒加载
+// （线索公司联想 / 项目表单）覆盖成按名称排，所以渲染前再显式排一次：
+// 无论数据从哪来，客户页顺序都稳定一致。选择记在 localStorage，刷新后保持。
+var CLIENT_SORT_KEY='grsds_client_sort';
+function clientSortModeOf(){
+  var m='updated';
+  try{var s=localStorage.getItem(CLIENT_SORT_KEY);if(s==='created'||s==='name'||s==='updated')m=s}catch(e){}
+  var sel=document.getElementById('client-sort-select');
+  if(sel&&sel.value!==m)sel.value=m;
+  return m;
+}
+function onClientSortChange(){
+  var sel=document.getElementById('client-sort-select');
+  var m=(sel&&sel.value)||'updated';
+  if(m!=='created'&&m!=='name'&&m!=='updated')m='updated';
+  try{localStorage.setItem(CLIENT_SORT_KEY,m)}catch(e){}
+  clientPage=1;renderList();
+}
+function clientSortTime(c,mode){
+  var v=mode==='created'?(c&&(c.created_at||c.updated_at)):(c&&(c.updated_at||c.created_at));
+  var t=v?Date.parse(v):NaN;
+  return isFinite(t)?t:0;   // 没有时间戳的排最后，别占掉首屏
+}
+function sortClientsByMode(list,mode){
+  if(!list||list.length<2)return list||[];
+  var tmp=[];
+  for(var i=0;i<list.length;i++)tmp.push({v:list[i],i:i,t:clientSortTime(list[i],mode)});
+  if(mode==='name'){
+    tmp.sort(function(a,b){
+      var an=(a.v&&a.v.name)||'',bn=(b.v&&b.v.name)||'';
+      var r=0;try{r=an.localeCompare(bn,'zh-CN')}catch(e){r=an<bn?-1:(an>bn?1:0)}
+      return r||(a.i-b.i);
+    });
+  }else{
+    tmp.sort(function(a,b){return (b.t-a.t)||(a.i-b.i)});
+  }
+  var out=[];for(var j=0;j<tmp.length;j++)out.push(tmp[j].v);
+  return out;
+}
 function clientSearchInput(){clientPage=1;_debouncedRenderList();}
 function orderSearchInput(){orderPage=1;_debouncedRenderOrders();}
 function goClientPage(n){clientPage=parseInt(n,10)||1;renderList();try{window.scrollTo({top:0,behavior:'smooth'})}catch(e){window.scrollTo(0,0)}}
@@ -932,7 +972,10 @@ function renderList(){
   });
   // 地区筛选：放在类型之后，与搜索、类型是「与」关系；批量归类的「当前筛选结果」也跟着收敛
   if(currentProvince&&currentProvince!=='all') list=list.filter(clientProvinceHit);
+  // 排序：默认「最近修改」排前面；显式排一次，避免被别的模块懒加载的数组顺序带偏
+  list=sortClientsByMode(list,clientSortModeOf());
   // 名称完全匹配的排最前：搜「重庆市公安局」不该被「重庆市公安局XX分局」顶掉
+  // （同匹配度内沿用上面的排序作为稳定次序）
   if(q) list=sortBySearchRank(list,q);
 
   // 完整筛选结果：供「全选结果」与批量弹窗的提示条/预选使用，不受复核视图影响
@@ -1028,6 +1071,25 @@ function refCt(){
     var co=formContacts[i],phones=co.phones||[],landlines=co.landlines||[];
     var _aiCt=aiCtOf(co),_aiMark=_aiCt?aiMarkHtml(_aiCt):'';
     var _muMark=multiUnitMarkHtml(co);
+    var _phMark=ctPlaceholderMarkHtml(co);
+    var _cfMark=ctConfirmMarkHtml(co);
+    var _ofMark=ctOfficeMarkHtml(co);
+    // AI 采集来的行还没被人工核对过 → 给一个显眼的「确认无误」按钮。
+    // 点一下就等于「这行是我录入的」：写 〔已人工确认〕 进 notes，此后所有自动流程都不碰它。
+    var _cfBtn=(ctIsAiRow(co)&&!ctConfirmedOf(co))
+      ?'<button type="button" class="ct-confirm-btn" onclick="event.stopPropagation();ctConfirm('+i+')" title="核对无误后点这里，这条将按手工录入的数据保护">✅ 确认无误</button>'
+      :'';
+    // 疑似单位办公电话：同客户下同号不同名的特殊情况。已标则给「取消」按钮，未标则给「标注」按钮。
+    var _ofBtn=ctOfficeOf(co)
+      ?'<button type="button" class="ct-office-btn is-on" onclick="event.stopPropagation();ctToggleOffice('+i+')" title="点击取消「单位办公电话」标记">📞 取消办公电话</button>'
+      :'<button type="button" class="ct-office-btn" onclick="event.stopPropagation();ctToggleOffice('+i+')" title="同一号码对应多个姓名？标为单位办公电话，系统不再按错挂/冲突提示">📞 疑似单位办公电话</button>';
+    // 真名提示：姓名只是「王老师 / 号码占位」而同号别处有真名 → 提示，不自动改
+    // 已标注「单位办公电话」→ 同号多名是多人共用的正常特殊情况，豁免「同号另有」冲突提示；补真名提示保留。
+    var _nhCands=ctFormNameCands(co);
+    var _nhConflict=(ctNameKind(co)==='real'&&ctOfficeOf(co));
+    var _nhMark=(_nhCands.length&&!_nhConflict)
+      ?('<button type="button" class="ct-name-hint" onclick="event.stopPropagation();ctUseNameHint('+i+')" title="系统按同手机号查到的姓名线索，点一下填入（会先问你一次）；不会自动改">🔎 '+(ctNameKind(co)==='real'?'同号另有「':'疑似真名「')+h(_nhCands[0].name)+'」</button>')
+      :'';
     var _muOn=ctMultiOn(co);
     var _open=(co._open===undefined)?defOpen:!!co._open;
     var _sp=ctSumParts(co);
@@ -1047,14 +1109,14 @@ function refCt(){
     html+='<div class="contact-item'+(_open?'':' collapsed')+'" data-idx="'+i+'">\
       <button class="del-btn" onclick="rmCt('+i+')">✕</button>'+
       '<button class="mv-btn" onclick="openMoveModal('+i+')">转移</button>'+
-      '<div class="ct-sum" onclick="ctToggle(this)" title="'+h((_sp.name||'')+' '+(_sp.meta?('· '+_sp.meta+' '):'')+(_sp.phone||''))+'">\
+      '      <div class="ct-sum" onclick="ctToggle(this)" title="'+h((_sp.name||'')+' '+(_sp.meta?('· '+_sp.meta+' '):'')+(_sp.phone||''))+'">\
         <span class="ct-caret">'+(_open?'▾':'▸')+'</span>\
-        <span class="ct-name">'+h(_sp.name)+'</span>'+_aiMark+_muMark+'\
+        <span class="ct-name">'+h(_sp.name)+'</span>'+_aiMark+_muMark+_phMark+_cfMark+_ofMark+_nhMark+'\
         <span class="ct-meta">'+h(_sp.meta)+'</span>\
-        <span class="ct-ph">'+h(_sp.phone)+'</span>\
+        <span class="ct-ph">'+h(_sp.phone)+'</span>'+_cfBtn+_ofBtn+'\
       </div>\
       <div class="ct-body">\
-      <div class="contact-header">🧑 联系人 #'+(i+1)+_aiMark+_muMark+'</div>\
+      <div class="contact-header">🧑 联系人 #'+(i+1)+_aiMark+_muMark+_phMark+_cfMark+_ofMark+((_cfBtn||_ofBtn)?'<span class="ct-header-actions">'+_cfBtn+_ofBtn+'</span>':'')+'</div>\
       <div class="form-row">\
         <div class="form-group"><label>姓名</label><input value="'+h(co.name||'')+'" oninput="upCt('+i+',\'name\',this.value)" placeholder="联系人姓名"></div>\
         <div class="form-group"><label>部门</label><input value="'+h(co.dept||'')+'" oninput="upCt('+i+',\'dept\',this.value)" placeholder="所属部门"></div>\
@@ -1083,6 +1145,36 @@ function refCt(){
 // ── 联系人折叠 ──
 // 摘要行始终显示（收起时是唯一可见的一行，展开时当标题用），
 // 内容从 formContacts 实时算，所以编辑时改了姓名/部门，一收起就能看到最新的。
+// ── 真名核对提示（2026-11-28 用户要求）──
+// 表单里只查「库内同手机号的真名」，不联网（表单打开要快，线索池留给客户 360）。
+// 索引按 allContacts 引用缓存，全库 4500+ 行不能每渲染一次就重扫一遍。
+var _ctFormNmIdx=null,_ctFormNmIdxSrc=null;
+function ctFormNameIdx(){
+  if(_ctFormNmIdxSrc!==allContacts){_ctFormNmIdx=ctMobileNameIndex(allContacts);_ctFormNmIdxSrc=allContacts}
+  return _ctFormNmIdx;
+}
+function ctFormNameCands(co){
+  try{
+    var l=ctVisibleNameCands(co,ctMergeNameCandidates(ctNameCandidatesFromIndex(co,ctFormNameIdx()),[]));
+    return l.filter(function(t){return !ctNameHintMuted(co&&co.id,t.name)});
+  }catch(e){return []}
+}
+/** 点 🔎 → 用排第一的候选（同姓匹配 / 有链接的排前面），必须先经过用户确认 */
+var ctUseNameHint=async function(i){
+  var co=formContacts[i];
+  if(!co)return;
+  var cands=ctFormNameCands(co);
+  if(!cands.length){showToast('没有可用的姓名线索');return}
+  var t=cands[0];
+  var done=await ctAdoptNameFor(co,t.name,t.url||'');
+  if(!done)return;
+  if(!co._new){
+    var g=allContacts.filter(function(x){return String(x.id)===String(co.id)})[0];
+    if(g){g.name=co.name;g.notes=co.notes}
+  }
+  refCt();
+  showToast(co._new?('已填入「'+t.name+'」，保存客户后生效'):('已改成「'+t.name+'」，留痕写在备注里'));
+};
 function ctSumParts(co){
   co=co||{};
   var name=String(co.name||'').trim();
@@ -1091,10 +1183,15 @@ function ctSumParts(co){
   var tel=(co.landlines||[]).filter(function(x){return String(x||'').trim()});
   var ph=mob[0]||tel[0]||'';
   var extra=mob.length>0?(mob.length-1):(tel.length-1);
+  var phText=ph?(String(ph)+(extra>0?' +'+extra:'')):'';
+  // 姓名本身就是号码（2026-11-28 起的占位写法）→ 摘要里不再重复显示同一个号，省空间
+  if(/^\d{7,}$/.test(name.replace(/[\s\-()（）]/g,''))&&String(ph)===name){
+    phText=extra>0?('+'+extra):'';
+  }
   return {
     name:name||'（未填姓名）',
     meta:meta,
-    phone:ph?(String(ph)+(extra>0?' +'+extra:'')):''
+    phone:phText
   };
 }
 function ctSetOpen(item,open,idx){
@@ -1156,6 +1253,49 @@ function scrollToLastContact(){
   }catch(e){}
 }
 var rmCt=function(i){formContacts.splice(i,1);refCt()};
+/**
+ * 人工审核一条 AI 采集来的联系人（2026-11-28 用户要求）。
+ * 点一下 ≈ 「这行是我自己录的」：往 notes 里写 〔已人工确认·日期〕，
+ * 采集脚本 / 去重 / 补名 / 清理脚本看到这个标记就一律跳过它。
+ * 已经落库的行立即 PATCH（不等整张表单保存，避免用户改别的字段没保存就丢了确认）；
+ * 本次新建还没落库的行只标在内存里，随保存一起写。
+ */
+var ctConfirm=async function(i){
+  var co=formContacts[i];
+  if(!co)return;
+  if(ctConfirmedOf(co))return;
+  var okToGo=await uiConfirm(
+    '确认这条联系人信息无误？\n\n确认后按你自己手工录入的数据保护：后续 AI 采集不会再改它的姓名、号码和备注。',
+    {okText:'确认无误',danger:false}
+  );
+  if(!okToGo)return;
+  var nn=ctConfirmNote(co.notes);
+  if(co._new){co.notes=nn;refCt();showToast('已标记确认，保存客户后生效');return}
+  var w=await safeWriteContacts('update',{notes:nn},co.id);
+  if(!w.hit){showToast('确认失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
+  co.notes=nn;
+  refCt();
+  showToast('已确认，这条不会再被自动采集修改');
+};
+/**
+ * 标注 / 取消「疑似单位办公电话」（2026-11-29 用户要求）。
+ * 同客户下一号多名是单位办公电话多人共用的正常特殊情况，不是错挂。
+ * 落库走 〔已人工确认〕 同一条即时 PATCH 通道：已落库行立即写 notes，
+ * 新建未落库行只标内存，随保存一起写。toggle：已标则取消，未标则标注。
+ */
+var ctToggleOffice=async function(i){
+  var co=formContacts[i];
+  if(!co)return;
+  var on=!ctOfficeOf(co);
+  var nn=on?ctOfficeNote(co.notes):ctClearOfficeNote(co.notes);
+  if(nn===String(co.notes==null?'':co.notes))return;
+  if(co._new){co.notes=nn;refCt();showToast(on?'已标注，保存客户后生效':'已取消办公电话标记');return}
+  var w=await safeWriteContacts('update',{notes:nn},co.id);
+  if(!w.hit){showToast('标注失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
+  co.notes=nn;
+  refCt();
+  showToast(on?'已标注「单位办公电话」，不再按错挂/冲突提示':'已取消办公电话标记');
+};
 // 联系人改名 → 项目里关联这个联系人的「甲方负责人」chip 立刻跟着变，
 // 不用等保存/重开表单；保存时 rebindProjectOwnerIds 还会再以联系人姓名为准落库一次。
 function peOwnerNameSync(co){

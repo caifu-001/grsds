@@ -1674,7 +1674,9 @@ async function openProjectFormFromLead(leadId,projectName,companyName,clientId,b
   // Lazy load allClients if needed
   if(!allClients||!allClients.length){
     (async function(){
-      try{var {data}=await sb.from('clients').select('id,name,industry,address,type,credit_code').eq('company_id',currentCompanyId);if(data)allClients=data;}catch(e){}
+      // 懒加载也要带上时间字段：否则会把全局 allClients 换成没有 updated_at 的精简行，
+      // 切回客户页时 renderList() 的「最近修改」排序会把这些客户全排到最后。
+      try{var {data}=await sb.from('clients').select('id,name,industry,address,type,credit_code,created_at,updated_at').eq('company_id',currentCompanyId).order('updated_at',{ascending:false});if(data)allClients=data;}catch(e){}
     })();
   }
   // Populate template dropdown

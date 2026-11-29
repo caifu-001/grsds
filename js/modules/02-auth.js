@@ -129,7 +129,14 @@ function aiProjOf(p){return String((p&&p.ai_source)||'').trim()}
 // 用户改姓名电话不会抹掉它）；存量 1512 位联系人 notes 全空，不会误伤人工备注。
 function aiCtOf(co){
   var m=String((co&&co.notes)||'').match(/^AI导入[:：](.+)$/);
-  return m?String(m[1]).trim():'';
+  if(!m)return '';
+  // 只取「AI导入:」后面的站点/公告类型这一段。notes 后面还有「；〔已人工确认…〕」、
+  // 「 · 公告:https://…」这些内部标记，全部塞进徽标会变成一条长串盖住整行。
+  return String(m[1])
+    .split(/[；;]/)[0]
+    .split(' · 公告')[0]
+    .replace(/〔[^〕]*〕/g,'')
+    .trim();
 }
 function aiMarkHtml(src){
   src=String(src||'').trim();
@@ -138,8 +145,69 @@ function aiMarkHtml(src){
   var txt='🤖 AI导入'+(src&&src!=='招标采集'?('·'+src):'');
   return '<span class="ai-import-mark" title="'+escHtml(tip)+'">'+escHtml(txt)+'</span>';
 }
-// 「一套人马多块牌子」联系人在采集时被打了「兼职多个单位」备注（写在 notes，表单不展示不覆盖）。
-// 这里按固定标记解析成小徽标，让销售在客户详情 / 360 里一眼看到；与 AI 标记互不干扰。
+/* ==============================================================
+   人工审核（2026-11-28 用户要求）
+   AI 采集进来的联系人，销售核对后点「确认无误」，就在 notes 里落一个
+   〔已人工确认·YYYY-MM-DD〕标记。此后这条与手工录入的数据同等对待：
+   采集脚本、去重、补名、清理脚本一律不许再改它。
+   与采集端 G.originOf()（.workbuddy/tools/contact-guard.js）保持同一套判定。
+   ============================================================== */
+var CT_CONFIRM_TAG = '〔已人工确认';
+function ctConfirmedWhen(co){
+  var m=String((co&&co.notes)||'').match(/〔已人工确认[·・]?([\d-]{8,10})/);
+  return m?m[1]:'';
+}
+function ctConfirmedOf(co){ return String((co&&co.notes)||'').indexOf(CT_CONFIRM_TAG)>=0 }
+/** 追加确认标记（幂等：已确认过原样返回） */
+function ctConfirmNote(notes){
+  var s=String(notes==null?'':notes);
+  if(s.indexOf(CT_CONFIRM_TAG)>=0)return s;
+  var d=new Date(),p=function(n){return (n<10?'0':'')+n};
+  var tag=CT_CONFIRM_TAG+'·'+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'〕';
+  return s?s+'；'+tag:tag;
+}
+function ctConfirmMarkHtml(co){
+  var when=ctConfirmedWhen(co);
+  if(!when&&!ctConfirmedOf(co))return '';
+  return '<span class="ct-confirmed-mark" title="已人工确认，AI 采集不会再修改这条联系人">✅ 已确认'+(when?' · '+escHtml(when):'')+'</span>';
+}
+/** 姓名是不是「号码占位」（2026-11-28 起：不知道姓名就填号码本身） */
+function ctPlaceholderOf(co){
+  if(!co)return false;
+  var n=String(co.name||'').trim();
+  if(!n)return false;
+  if(n==='甲方联系人'||n==='集成商联系人')return true;
+  var compact=n.replace(/[\s\-()（）]/g,'');
+  if(!/^\d{7,}$/.test(compact))return false;
+  var nums=[];
+  var push=function(v){
+    if(Array.isArray(v)){v.forEach(function(x){nums.push(String(x==null?'':x))})}
+    else if(v!=null){nums.push(String(v))}
+    try{var j=JSON.parse(v);if(Array.isArray(j))j.forEach(function(x){nums.push(String(x==null?'':x))})}catch(e){}
+  };
+  push(co.phone);push(co.landline);
+  if(Array.isArray(co.phones))co.phones.forEach(function(x){nums.push(String(x==null?'':x))});
+  if(Array.isArray(co.landlines))co.landlines.forEach(function(x){nums.push(String(x==null?'':x))});
+  return nums.some(function(v){return String(v||'').replace(/\D/g,'')===compact});
+}
+function ctPlaceholderMarkHtml(co){
+  if(!ctPlaceholderOf(co))return '';
+  return '<span class="ct-placeholder-mark" title="只知道号码、还不知道姓名；查到真名后直接把姓名改掉即可">📱 号码占位·待补姓名</span>';
+}
+/**
+ * 这条联系人是不是「AI 采集来的、还没被人工审核」——决定要不要给「确认无误」按钮。
+ * 与 .workbuddy/tools/contact-guard.js 的 originOf() 保持同一套判定：
+ * 备注空 = 人工（不给按钮，避免让用户误以为要审核自己录的数据）。
+ */
+function ctIsAiRow(co){
+  var n=String((co&&co.notes)||'');
+  if(!n.trim())return false;
+  if(ctConfirmedOf(co))return false;
+  if(/^\s*AI导入/.test(n))return true;
+  return /🔗兼职多个单位|⚠冲突待确认|⚠疑似一套班子两块牌子|〔代理机构经办人|〔占位·待补姓名〕|公告:http|AI采集/.test(n);
+}
+
+// 「一套人马多块牌子」联系人在采集时被打了「兼职多个单位」备注（写在 notes，表单不展示不覆盖）。// 这里按固定标记解析成小徽标，让销售在客户详情 / 360 里一眼看到；与 AI 标记互不干扰。
 var MULTI_UNIT_TAG='🔗兼职多个单位';
 function multiUnitOf(co){
   var s=String((co&&co.notes)||''),i=s.indexOf(MULTI_UNIT_TAG);
@@ -182,6 +250,36 @@ function multiUnitMarkHtml(co){
   var t=multiUnitOf(co);
   if(!t&&!ctMultiOn(co))return '';
   return '<span class="multi-unit-mark" title="'+escHtml(t||MULTI_UNIT_TAG)+'">🔗 兼职多单位</span>';
+}
+
+/* ==============================================================
+   疑似单位办公电话（2026-11-29 用户要求）
+   同一个客户下，一个号码挂了两个/多个不同姓名 —— 这是单位办公电话、
+   多人共用的正常特殊情况，不是错挂。销售点「📞 疑似单位办公电话」按钮后
+   往 notes 写固定标记 〔疑似单位办公电话〕，落 〔已人工确认〕 同样的即时 PATCH 通道。
+   标记后：① 显示青色徽标；② 同号不同名的「可能挂错人 / 疑似真名」提示对该行豁免；
+   ③ 采集端 contact-guard 认这个标记（见 .workbuddy/tools/contact-guard.js 的 isOfficePhone）。
+   ============================================================== */
+var CT_OFFICE_TAG='〔疑似单位办公电话〕';
+function ctOfficeOf(co){ return !!co&&String(co.notes||'').indexOf(CT_OFFICE_TAG)>=0 }
+/** 追加办公电话标记（幂等：已有原样返回），不覆盖 AI 前缀 / 公告:url 等其它分段 */
+function ctOfficeNote(notes){
+  var s=String(notes==null?'':notes);
+  if(s.indexOf(CT_OFFICE_TAG)>=0)return s;
+  var tag=CT_OFFICE_TAG+'：同一号码对应多个姓名，系单位办公电话多人共用，非错挂';
+  return s?s+'；'+tag:tag;
+}
+/** 取消办公电话标记：只摘这一个分段，其余（AI 前缀 / 公告:url / 冲突提示）原样保留 */
+function ctClearOfficeNote(notes){
+  var s=String(notes==null?'':notes);
+  var re=new RegExp(CT_OFFICE_TAG+'[^；;\\n]*?(?=[；;]|\\s·\\s|$)','g');
+  s=s.replace(re,'');
+  s=s.replace(/^[；;·\s]+/,'').replace(/[；;]\s*·/g,' ·').replace(/；{2,}/g,'；').replace(/[；;]\s*$/,'').replace(/\s+$/,'');
+  return s;
+}
+function ctOfficeMarkHtml(co){
+  if(!ctOfficeOf(co))return '';
+  return '<span class="ct-office-mark" title="同一号码对应多个姓名，系单位办公电话多人共用，非错挂；点击可取消">📞 单位办公电话</span>';
 }
 
 // === Auth ===
@@ -530,3 +628,338 @@ async function inviteMemberToCompany(){
 let currentUserRole='user';
 async function doLogout(){await sb.auth.signOut();currentUser=null;allClients=[];allContacts=[];customTypes=[];document.getElementById('main-screen').classList.add('hidden');document.getElementById('login-screen').classList.remove('hidden')}
 
+
+/* ==============================================================
+   真名核对提示（2026-11-28 用户要求）
+   --------------------------------------------------------------
+   用户原话：「如果（查到）真名，即使我确认过的也可能不准，比如『王老师』，
+             真名可能叫『王海』，后续你查到了要给我提示让我确认。」
+   于是定下三条：
+     1) 已确认（〔已人工确认〕）与手工录入的行，**任何自动流程都不许改姓名**
+        —— 采集端的 contact-guard 已经拦住，前端这里也不做任何自动回写；
+     2) 但「查到的真名」必须摆到界面上：联系人条目上出 🔎 提示，
+        用户点「用这个」才落库，点「忽略」就不再提示；
+     3) 采纳时留痕：〔改名留痕·原「王老师」→王海·日期〕依据:<url>
+        **必须用「依据:」不能用「公告:」** —— 后者会让 contact-guard 把这行
+        判成 derived（脚本派生），人工/已确认的保护就丢了。
+   ============================================================== */
+
+/* 称谓后缀：出现即说明这只是「姓 + 称呼」，不是完整姓名 */
+var CT_NAME_HONORIFIC=['老师','主任','经理','科长','处长','局长','部长','院长','校长','书记','队长',
+  '站长','所长','厂长','店长','主管','会计','出纳','师傅','先生','女士','小姐','专员','助理','秘书','工','总'];
+/* 纯角色词：连姓都没有 */
+var CT_NAME_ROLE=/^(联系人|经办人|负责人|采购人|甲方联系人|集成商联系人|甲方|采购单位|未知|不详|待定|无名|姓名不详|暂无|无)$/;
+/* 掩码：王某 / 李某某 / 王XX / 张* */
+var CT_NAME_MASK=/[某Xx*＊]{1,}$/;
+
+/** 去掉括号补充说明与首尾空白：「王老师（采购科）」→「王老师」 */
+function ctCleanName(name){
+  return String(name==null?'':name).replace(/[（(][^）)]*[）)]/g,'').replace(/\s+/g,'').trim();
+}
+/** 拆出称谓：「王老师」→ {stem:'王', suffix:'老师'}；不是称谓返回 null */
+function ctHonorificOf(name){
+  var n=ctCleanName(name);
+  for(var i=0;i<CT_NAME_HONORIFIC.length;i++){
+    var s=CT_NAME_HONORIFIC[i];
+    if(n.length>s.length&&n.slice(-s.length)===s)return {stem:n.slice(0,n.length-s.length),suffix:s};
+  }
+  return null;
+}
+/**
+ * 姓名可信度：
+ *   'placeholder' 号码占位（姓名就是号码，或根本没填）
+ *   'role'        纯角色词（联系人 / 经办人）
+ *   'masked'      掩码（王某 / 李某某）
+ *   'honorific'   称谓（王老师 / 李主任 / 张工）
+ *   'real'        看起来是真名
+ */
+function ctNameKind(co){
+  var n=ctCleanName(co&&co.name);
+  if(!n)return 'placeholder';
+  if(ctPlaceholderOf(co))return 'placeholder';
+  if(CT_NAME_ROLE.test(n))return 'role';
+  if(CT_NAME_MASK.test(n))return 'masked';
+  if(ctHonorificOf(n))return 'honorific';
+  return 'real';
+}
+/** 姓名不够可信 → 值得提示真名候选 */
+function ctNameFuzzy(co){ return ctNameKind(co)!=='real'; }
+
+/** 一行身上的手机号（11 位、1[3-9] 开头）。座机不参与跨行比人（总机一号多人是常态） */
+function ctRowMobiles(row){
+  var out=[],seen={};
+  var add=function(v){
+    if(Array.isArray(v)){v.forEach(add);return}
+    if(v==null)return;
+    var s=String(v).trim();
+    if(!s)return;
+    try{
+      var j=JSON.parse(s);
+      if(Array.isArray(j)){j.forEach(add);return}
+    }catch(e){}
+    s.split(/[\/,，;；\s]+/).forEach(function(x){
+      var d=String(x||'').replace(/\D/g,'');
+      if(/^1[3-9]\d{9}$/.test(d)&&!seen[d]){seen[d]=1;out.push(d)}
+    });
+  };
+  add(row&&row.phone);add(row&&row.landline);
+  add(row&&row.phones);add(row&&row.landlines);
+  return out;
+}
+
+/** 备注追加（幂等；保留原有分隔符风格） */
+function ctAppendNote(notes,text){
+  var s=String(notes==null?'':notes).trim();
+  var t=String(text||'').trim();
+  if(!t)return s;
+  if(s.indexOf(t)>=0)return s;
+  if(!s)return t;
+  return /[；;]\s*$/.test(s)?s+t:s+'；'+t;
+}
+/**
+ * 改名留痕。**「依据:」不能写成「公告:」**，否则这行会被判成脚本派生（derived），
+ * 已确认/人工保护失效。
+ */
+function ctNameTraceNote(oldName,newName,url,at){
+  var d=at?String(at).slice(0,10):(function(){
+    var x=new Date(),p=function(n){return (n<10?'0':'')+n};
+    return x.getFullYear()+'-'+p(x.getMonth()+1)+'-'+p(x.getDate());
+  })();
+  var from=ctCleanName(oldName)||'（空）';
+  var t='〔改名留痕·原「'+from+'」→'+ctCleanName(newName)+'·'+d+'〕';
+  var u=String(url||'').trim();
+  if(u)t+='依据:'+u;
+  return t;
+}
+
+/** 候选去重 + 打分：同姓/同前缀的排前面，其次有公告链接的，再次出现次数多的 */
+function ctRankNameCandidates(co,list){
+  var cur=ctCleanName(co&&co.name);
+  var kind=ctNameKind(co);
+  var hon=ctHonorificOf(cur);
+  var stem=hon?hon.stem:'';
+  var by={},out=[];
+  (list||[]).forEach(function(it){
+    var nm=ctCleanName(it&&it.name);
+    if(!nm)return;
+    if(nm===cur)return;                       // 与当前一致，没必要提示
+    if(CT_NAME_ROLE.test(nm))return;
+    if(CT_NAME_MASK.test(nm))return;
+    if(ctHonorificOf(nm))return;               // 候选本身也是「王老师」，不算真名
+    if(/^\d{7,}$/.test(nm.replace(/\D/g,'')))return;
+    var k=nm;
+    if(!by[k]){by[k]={name:nm,froms:[],url:'',cnt:0,why:''}}
+    var t=by[k];t.cnt++;
+    var f=String(it.from||'').trim();
+    if(f&&t.froms.indexOf(f)<0)t.froms.push(f);
+    if(!t.url&&it.url)t.url=String(it.url);
+    if(!t.why&&it.why)t.why=String(it.why);
+  });
+  Object.keys(by).forEach(function(k){
+    var t=by[k];
+    // 号码占位：号码本身就是身份，同号即同一人 → 都算强证据
+    // 「王老师」：只有同姓才算强证据（王老师 → 王海）；
+    //            「杨老师 → 廖婷婷」多半是同号的另一个人，不能当候选
+    if(kind!=='honorific')t.strong=true;
+    else if(stem&&t.name.indexOf(stem)===0)t.strong=true;
+    else t.strong=false;
+    out.push(t);
+  });
+  out.sort(function(a,b){
+    if(a.strong!==b.strong)return a.strong?-1:1;
+    if(!!a.url!==!!b.url)return a.url?-1:1;
+    return b.cnt-a.cnt;
+  });
+  return out;
+}
+
+/**
+ * 从全量联系人（allContacts）里找「同手机号的真名」。
+ * 只认同手机号：座机是单位总机，一个号挂好几个人属正常，拿来做候选会把别人的名字贴过来。
+ */
+function ctNameCandidatesFromContacts(co,pool){
+  var mine=ctRowMobiles(co);
+  if(!mine.length)return [];
+  var list=[],seenId={};
+  (pool||[]).forEach(function(o){
+    if(!o||String(o.id)===String(co&&co.id))return;
+    if(seenId[o.id])return;
+    if(ctNameKind(o)!=='real')return;
+    var nums=ctRowMobiles(o);
+    for(var i=0;i<nums.length;i++){
+      if(mine.indexOf(nums[i])>=0){
+        seenId[o.id]=1;
+        list.push({name:o.name,from:(o.client_id&&co&&o.client_id===co.client_id)?'本公司同号':'库内同号',url:'',why:''});
+        break;
+      }
+    }
+  });
+  return ctRankNameCandidates(co,list);
+}
+/** 从线索池（lead_pool）行里找候选：号码对上才认，姓名必须是真名 */
+function ctNameCandidatesFromLeads(co,leads){
+  var mine=ctRowMobiles(co);
+  if(!mine.length)return [];
+  var list=[];
+  (leads||[]).forEach(function(l){
+    var nums=ctRowMobiles({phone:(l&&(l.contact_mobile||l.contact_phone))||''});
+    var hit=false;
+    for(var i=0;i<nums.length;i++)if(mine.indexOf(nums[i])>=0){hit=true;break}
+    if(!hit)return;
+    var nm=ctCleanName(l&&l.contact_name);
+    if(!nm)return;
+    list.push({name:nm,from:'线索池',url:String((l&&l.source_url)||''),why:String((l&&l.project_name)||'')});
+  });
+  return ctRankNameCandidates(co,list);
+}
+/** 两路候选合并（联系人池优先，线索池补充） */
+function ctMergeNameCandidates(a,b){
+  var m={},out=[];
+  (a||[]).concat(b||[]).forEach(function(t){
+    if(!t||!t.name)return;
+    if(!m[t.name]){m[t.name]={name:t.name,froms:[],url:t.url||'',cnt:0,why:t.why||'',strong:!!t.strong};out.push(m[t.name])}
+    var x=m[t.name];
+    (t.froms||[]).forEach(function(f){if(x.froms.indexOf(f)<0)x.froms.push(f)});
+    if(!x.url&&t.url)x.url=t.url;
+    if(!x.why&&t.why)x.why=t.why;
+    if(t.strong)x.strong=true;
+    x.cnt+=(t.cnt||1);
+  });
+  out.sort(function(a,b){
+    if(a.strong!==b.strong)return a.strong?-1:1;
+    if(!!a.url!==!!b.url)return a.url?-1:1;
+    return b.cnt-a.cnt;
+  });
+  return out;
+}
+
+/* ── 忽略记录（localStorage，不写任何库表） ── */
+var CT_NAME_HINT_MUTE_KEY='grsds_ct_name_hint_mute';
+function ctNameHintMuteMap(){
+  try{
+    var raw=localStorage.getItem(CT_NAME_HINT_MUTE_KEY);
+    var o=raw?JSON.parse(raw):{};
+    return (o&&typeof o==='object')?o:{};
+  }catch(e){return {}}
+}
+function ctNameHintMuted(id,name){
+  var m=ctNameHintMuteMap();
+  return !!m[String(id)+'|'+ctCleanName(name)];
+}
+function ctMuteNameHint(id,name){
+  try{
+    var m=ctNameHintMuteMap();
+    m[String(id)+'|'+ctCleanName(name)]=Date.now();
+    localStorage.setItem(CT_NAME_HINT_MUTE_KEY,JSON.stringify(m));
+    return true;
+  }catch(e){return false}
+}
+
+/**
+ * 对外可展示的候选：称谓类姓名只留同姓候选。
+ * 「杨老师 → 廖婷婷」这种同号不同姓的，宁可不提示，也不能把别人的名字贴上去。
+ */
+function ctVisibleNameCands(co,cands){
+  var l=cands||[];
+  if(ctNameKind(co)!=='honorific')return l;
+  var hon=ctHonorificOf(co&&co.name);
+  var stem=hon?hon.stem:'';
+  if(!stem)return [];
+  return l.filter(function(t){return t.name.indexOf(stem)===0});
+}
+/**
+ * 联系人 → 提示对象。没有可提示内容返回 null。
+ *   mode='fill'     当前姓名不可信（号码占位/称谓/角色词）→ 帮你补真名
+ *   mode='conflict' 当前是真名，但同号别处出现不同真名 → 提醒你核对（可能挂错人了）
+ */
+function ctNameHintOf(co,pool,leads){
+  var cands=ctVisibleNameCands(co,ctMergeNameCandidates(ctNameCandidatesFromContacts(co,pool),ctNameCandidatesFromLeads(co,leads)));
+  if(!cands.length)return null;
+  var visible=cands.filter(function(t){return !ctNameHintMuted(co&&co.id,t.name)});
+  if(!visible.length)return null;
+  var kind=ctNameKind(co);
+  return {mode:kind==='real'?'conflict':'fill',kind:kind,items:visible};
+}
+
+/* ── 补充：占位标记清理 + 手机号→真名索引（360 一次构建，避免逐行扫全库） ── */
+
+/** 与采集端 G.clearPlaceholderTag() 同一套规则：只摘标记本身，其它备注原样保留 */
+function ctClearPlaceholderTag(notes){
+  return String(notes==null?'':notes)
+    .replace(/〔占位·待补姓名〕[^；;]*/g,'')
+    .replace(/[；;]\s*[；;]/g,'；')
+    .replace(/^[；;\s]+|[；;\s]+$/g,'');
+}
+
+/**
+ * 建「手机号 → 真名行」索引。
+ * 全库 4500+ 联系人逐行扫一遍要几十毫秒，客户 360 里有十几个联系人就会卡，
+ * 所以只建一次（调用方按 allContacts 的引用做缓存）。
+ */
+function ctMobileNameIndex(pool){
+  var idx={};
+  (pool||[]).forEach(function(o){
+    if(!o)return;
+    if(ctNameKind(o)!=='real')return;
+    var nm=ctCleanName(o.name);
+    if(!nm)return;
+    ctRowMobiles(o).forEach(function(m){
+      if(!idx[m])idx[m]=[];
+      var hit=idx[m].some(function(x){return String(x.id)===String(o.id)});
+      if(!hit)idx[m].push({id:o.id,name:nm,client_id:o.client_id});
+    });
+  });
+  return idx;
+}
+/** 用索引找同手机号的真名候选（与 ctNameCandidatesFromContacts 等价，只是快） */
+function ctNameCandidatesFromIndex(co,idx){
+  if(!idx)return [];
+  var mine=ctRowMobiles(co);
+  if(!mine.length)return [];
+  var list=[],seen={};
+  mine.forEach(function(m){
+    (idx[m]||[]).forEach(function(o){
+      if(!o||String(o.id)===String(co&&co.id))return;
+      if(seen[o.id])return;
+      seen[o.id]=1;
+      list.push({name:o.name,from:(o.client_id&&co&&o.client_id===co.client_id)?'本公司同号':'库内同号',url:'',why:''});
+    });
+  });
+  return ctRankNameCandidates(co,list);
+}
+
+/**
+ * 采纳真名（**唯一允许改姓名的入口**，必须用户亲自点）。
+ *   表单（coObj._new=true）→ 只改内存，随保存一起落库；
+ *   已落库的行            → 立即 PATCH name+notes（notes 里写改名留痕）。
+ * 返回 true = 已采纳；false = 用户取消 / 失败。
+ */
+async function ctAdoptNameFor(coObj,newName,url,opts){
+  opts=opts||{};
+  if(!coObj)return false;
+  var old=String(coObj.name||'');
+  var nn=ctCleanName(newName);
+  if(!nn||nn===ctCleanName(old))return false;
+  var okToGo=await uiConfirm(
+    '把姓名「'+(old||'（空）')+'」改成「'+nn+'」？\n\n'
+    +(url?('依据：'+url+'\n\n'):'')
+    +'改完会在备注里留一条「原『'+(old||'（空）')+'』→'+nn+'」的记录，方便日后核对。\n'
+    +'这条仍是你自己的数据，AI 采集不会自动修改它。',
+    {okText:'用「'+nn+'」',danger:false}
+  );
+  if(!okToGo)return false;
+  var notes=String(coObj.notes||'');
+  if(ctPlaceholderOf(coObj))notes=ctClearPlaceholderTag(notes);   // 真名到了，占位标记就该摘掉
+  notes=ctAppendNote(notes,ctNameTraceNote(old,nn,url));
+  if(opts.memoryOnly||coObj._new){
+    coObj.name=nn;coObj.notes=notes;
+    return true;
+  }
+  var w=await safeWriteContacts('update',{name:nn,notes:notes},coObj.id);
+  if(!w||!w.hit){
+    showToast('改名失败：'+(((w&&w.error)||{}).message||'未命中该行'),'error');
+    return false;
+  }
+  coObj.name=nn;coObj.notes=notes;
+  return true;
+}
