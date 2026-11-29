@@ -1166,14 +1166,22 @@ var ctUseNameHint=async function(i){
   var cands=ctFormNameCands(co);
   if(!cands.length){showToast('没有可用的姓名线索');return}
   var t=cands[0];
-  var done=await ctAdoptNameFor(co,t.name,t.url||'');
-  if(!done)return;
+  var r=await ctAdoptNameSmart(co,t.name,t.url||'');
+  if(!r.ok)return;
+  if(r.merged){
+    // 占位行已被并入已有真名行：从内存表单里也摘掉，避免保存时又被写回去
+    var fi=formContacts.indexOf(co);
+    if(fi>=0)formContacts.splice(fi,1);
+    refCt();
+    showToast('已合并，只保留一条「'+r.name+'」');
+    return;
+  }
   if(!co._new){
     var g=allContacts.filter(function(x){return String(x.id)===String(co.id)})[0];
     if(g){g.name=co.name;g.notes=co.notes}
   }
   refCt();
-  showToast(co._new?('已填入「'+t.name+'」，保存客户后生效'):('已改成「'+t.name+'」，留痕写在备注里'));
+  showToast(co._new?('已填入「'+r.name+'」，保存客户后生效'):('已改成「'+r.name+'」，留痕写在备注里'));
 };
 function ctSumParts(co){
   co=co||{};

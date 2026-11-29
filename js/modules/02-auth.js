@@ -963,3 +963,147 @@ async function ctAdoptNameFor(coObj,newName,url,opts){
   coObj.name=nn;coObj.notes=notes;
   return true;
 }
+
+/* ==========================================================================
+   采纳真名时去重（2026-11-29 用户要求）
+   场景：同一客户下同一个手机号，一条是占位行（姓名=号码），一条是已录入的真名行。
+   点「疑似真名 → 用这个」后，不再把占位行改成真名造成两条一模一样，
+   而是把占位行并入已有的真名行：保留真名行、删掉占位行，字段取并集，
+   项目里的甲方负责人 / 中标人引用改指真名行，最终只留一条。
+   ========================================================================== */
+/** 列表字段归一：兼容库里的 JSON 字符串、表单里的数组、以及分隔串 */
+function ctListOf(v){
+  if(Array.isArray(v))return v.filter(function(x){return String(x==null?'':x).trim()}).map(function(x){return String(x).trim()});
+  var s=String(v==null?'':v).trim();
+  if(!s)return [];
+  try{var j=JSON.parse(s);if(Array.isArray(j))return j.filter(function(x){return String(x==null?'':x).trim()}).map(function(x){return String(x).trim()})}catch(e){}
+  return s.split(/[\/,，;；\s]+/).filter(Boolean);
+}
+/** 在同客户、同手机号里找「已经是待采纳真名」的真名行（库内其他联系人） */
+function ctFindDupRealRow(coObj,newName,pool){
+  var nn=ctCleanName(newName);
+  var mine=ctRowMobiles(coObj);
+  if(!nn||!mine.length)return null;
+  var list=pool||allContacts||[];
+  for(var i=0;i<list.length;i++){
+    var x=list[i];
+    if(!x||String(x.id)===String(coObj&&coObj.id))continue;
+    if(x.client_id&&coObj&&coObj.client_id&&String(x.client_id)!==String(coObj.client_id))continue;
+    if(ctNameKind(x)!=='real')continue;
+    if(ctCleanName(x.name)!==nn)continue;
+    var xm=ctRowMobiles(x),hit=false;
+    for(var k=0;k<mine.length&&!hit;k++)hit=xm.indexOf(mine[k])>=0;
+    if(hit)return x;
+  }
+  return null;
+}
+/**
+ * 把占位行 drop 并入已有真名行 keep：保留 keep，删除 drop，迁移项目引用。
+ * @returns {{ok:boolean}}
+ */
+async function ctMergeDupContact(drop,keep,newName){
+  var patch={};
+  // 号码 / 座机 / 邮箱取并集，只补 keep 没有的
+  [['phone','phones'],['landline','landlines'],['email','emails']].forEach(function(pair){
+    var k=pair[0];
+    var base=ctListOf(keep[k]!==undefined?keep[k]:keep[pair[1]]);
+    var extra=ctListOf(drop[pair[1]]!==undefined?drop[pair[1]]:drop[k]);
+    var add=extra.filter(function(x){return base.indexOf(x)<0});
+    if(add.length)patch[k]=JSON.stringify(base.concat(add));
+  });
+  // 文本字段：keep 空才取 drop
+  ['dept','position','room','entered_date'].forEach(function(k){
+    if(!String(keep[k]==null?'':keep[k]).trim()&&String(drop[k]==null?'':drop[k]).trim())patch[k]=drop[k];
+  });
+  // 备注：合并留痕 + 占位行里人工写的片段（AI 前缀不带过去，避免污染保留行来源判定）
+  var d=new Date(),p=function(n){return (n<10?'0':'')+n};
+  var day=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
+  var trace='〔合并去重·占位行「'+ctCleanName(drop.name||'（空）')+'」并入「'+ctCleanName(keep.name||newName)+'」·'+day+'〕';
+  var notes=ctAppendNote(String(keep.notes||''),trace);
+  String(drop.notes||'').split(/[；;]/).forEach(function(seg){
+    var s=String(seg||'').trim();
+    if(!s||/^AI(导入|录入)/.test(s))return;
+    notes=ctAppendNote(notes,s);
+  });
+  patch.notes=notes;
+
+  // 1) 先更新保留行（成功后再删占位行，避免信息丢失）
+  var uw=await safeWriteContacts('update',patch,keep.id);
+  if(uw.hit===0){
+    showToast('合并失败：更新已存在的联系人未成功'+(uw.error?'（'+((uw.error||{}).message||'')+'）':''),'error');
+    return {ok:false};
+  }
+  for(var pk in patch)if(Object.prototype.hasOwnProperty.call(patch,pk))keep[pk]=patch[pk];
+
+  // 2) 删除占位行（表单里刚新建、还没入库的行没有库记录，跳过）
+  if(!drop._new){
+    var dw=await safeWriteContacts('delete',null,drop.id);
+    if(dw.hit===0){
+      showToast('保留行已更新，但占位行删除失败，请手动删除','error');
+      return {ok:false};
+    }
+  }
+  // 内存里摘掉占位行
+  [allContacts,formContacts].forEach(function(arr){
+    if(!Array.isArray(arr))return;
+    var ix=-1;
+    for(var i=0;i<arr.length;i++)if(String(arr[i]&&arr[i].id)===String(drop.id)){ix=i;break}
+    if(ix>=0)arr.splice(ix,1);
+  });
+
+  // 3) 项目里的甲方负责人 / 中标人引用改指保留行（clients.projects JSON，含嵌套分包）
+  try{
+    var cli=(allClients||[]).filter(function(x){return String(x.id)===String(keep.client_id)})[0];
+    if(cli){
+      var projs=[];
+      try{projs=JSON.parse(cli.projects||'[]');if(!Array.isArray(projs))projs=[]}catch(e){projs=[]}
+      var from=String(drop.id),to=String(keep.id),changed=false;
+      var walk=function(o){
+        if(Array.isArray(o)){o.forEach(walk);return}
+        if(!o||typeof o!=='object')return;
+        for(var k in o)if(Object.prototype.hasOwnProperty.call(o,k)){
+          if(k==='cid'||k==='contact_id'||k==='phone_contact_id'){
+            if(from&&String(o[k]==null?'':o[k])===from){
+              o[k]=to;changed=true;
+              // 负责人 chip 上的名字也是占位号码 → 一并换成真名
+              if(String(o.name==null?'':o.name).trim()===String(drop.name||'').trim()){o.name=keep.name;changed=true}
+            }
+          }else if(o[k]&&typeof o[k]==='object')walk(o[k]);
+        }
+      };
+      walk(projs);
+      if(changed){
+        var rw=await safeWriteById('clients','update',{projects:JSON.stringify(projs),updated_at:new Date().toISOString()},cli.id);
+        if(rw.hit)cli.projects=JSON.stringify(projs);
+        else console.warn('[merge] 项目引用回写失败',rw.error);
+      }
+    }
+  }catch(e){console.warn('[merge] 项目引用迁移异常',e)}
+  return {ok:true};
+}
+/**
+ * 采纳姓名线索的唯一入口：同客户同号已有同名真名行时合并为一条，否则普通改名。
+ * @returns {{ok:boolean, merged:boolean, name:string}}
+ */
+async function ctAdoptNameSmart(coObj,newName,url){
+  if(!coObj)return {ok:false};
+  var nn=ctCleanName(newName);
+  if(!nn)return {ok:false};
+  var dup=ctFindDupRealRow(coObj,nn);
+  if(!dup){
+    var done=await ctAdoptNameFor(coObj,newName,url);
+    return {ok:!!done,merged:false,name:done?ctCleanName(coObj.name):''};
+  }
+  var cli=(allClients||[]).filter(function(x){return String(x.id)===String(coObj.client_id)})[0];
+  var cliName=cli?(cli.name||''):'';
+  var ok=await uiConfirm(
+    '「'+cliName+'」下，这个手机号已经有一条真名联系人「'+ctCleanName(dup.name)+'」。\n\n'
+    +'确认后会把当前占位行合并进去：保留原有的「'+ctCleanName(dup.name)+'」，删除占位行；'
+    +'占位行上它还没有的号码、邮箱、部门、职务、备注会补过去，项目里指向占位行的关联也会改到原有联系人。\n\n'
+    +'最终只保留一条，不会出现两条一模一样的联系人。',
+    {okText:'合并，只保留一条',danger:false}
+  );
+  if(!ok)return {ok:false};
+  var r=await ctMergeDupContact(coObj,dup,nn);
+  return {ok:!!r.ok,merged:!!r.ok,name:ctCleanName(dup.name)};
+}

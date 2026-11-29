@@ -732,9 +732,9 @@ function c360NameHintToggle(id){
 async function c360AdoptName(id,name,url){
   var co=(allContacts||[]).filter(function(x){return String(x.id)===String(id)})[0];
   if(!co)return;
-  var done=await ctAdoptNameFor(co,name,url||'');
-  if(!done)return;
-  showToast('已改成「'+co.name+'」，留痕写在备注里');
+  var r=await ctAdoptNameSmart(co,name,url||'');
+  if(!r.ok)return;
+  showToast(r.merged?('已合并，只保留一条「'+r.name+'」'):('已改成「'+r.name+'」，留痕写在备注里'));
   switchClient360Tab('contacts');
 }
 /** 忽略某条候选：只记本地，不动库 */
