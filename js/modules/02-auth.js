@@ -881,6 +881,48 @@ function ctNameHintOf(co,pool,leads){
   return {mode:kind==='real'?'conflict':'fill',kind:kind,items:visible};
 }
 
+/* ── 客户页「冲突筛选」统计（2026-11-29 用户要求）─────────────────────
+ * 口径与联系人行上那条 🔎 提示完全一致，不另造一套：
+ *   conflict 同号不同名（真名行同号另有不同真名）→ 疑似错挂，需核对
+ *   fill     号码占位/称谓行同号查到更完整真名 → 待补名
+ *   office   已标注「疑似单位办公电话」→ 已确认的特殊情况，不计入待处理冲突
+ * 已标 office 的行 conflict 豁免（与表单/360 的提示豁免一致）；被「忽略」的候选不再计数。
+ * 客户页没有线索池缓存，只算库内同号候选（leads 传空数组）。
+ */
+var _ctConflictIdx=null,_ctConflictIdxSrc=null;
+function ctConflictIndex(){
+  if(_ctConflictIdxSrc!==allContacts){_ctConflictIdx=ctMobileNameIndex(allContacts);_ctConflictIdxSrc=allContacts}
+  return _ctConflictIdx;
+}
+/** 与 c360NameHintOf 同口径，但走手机号索引（客户页要一次扫全库，不能用 O(n) 的数组版） */
+function ctNameHintFromIndex(co,idx){
+  var cands=ctVisibleNameCands(co,ctMergeNameCandidates(ctNameCandidatesFromIndex(co,idx),[]));
+  var items=cands.filter(function(t){return !ctNameHintMuted(co&&co.id,t.name)});
+  if(!items.length)return null;
+  var kind=ctNameKind(co);
+  return {mode:kind==='real'?'conflict':'fill',kind:kind,items:items};
+}
+function clientConflictStats(c,rows){
+  var out={conflict:0,fill:0,office:0,total:0};
+  if(!c)return out;
+  if(!rows)rows=(typeof contactsOf==='function')?contactsOf(c.id):[];
+  var idx=ctConflictIndex();
+  for(var i=0;i<(rows||[]).length;i++){
+    var co=rows[i];
+    if(!co)continue;
+    var isOffice=ctOfficeOf(co);
+    if(isOffice)out.office++;
+    var hint=ctNameHintFromIndex(co,idx);
+    if(!hint)continue;
+    if(hint.mode==='conflict'){
+      if(isOffice)continue;   // 办公电话是已确认的特殊情况，不再当冲突
+      out.conflict++;
+    }else if(hint.mode==='fill')out.fill++;
+  }
+  out.total=out.conflict+out.fill;
+  return out;
+}
+
 /* ── 补充：占位标记清理 + 手机号→真名索引（360 一次构建，避免逐行扫全库） ── */
 
 /** 与采集端 G.clearPlaceholderTag() 同一套规则：只摘标记本身，其它备注原样保留 */

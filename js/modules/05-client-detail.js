@@ -140,6 +140,31 @@ function displayCompanyInfo(ci){
 // ============================================================
 var clientPage=1,_clientPageSizeOverride=0,_clientFiltered=[],_clientVisible=[];
 var clientBulkMode=false,clientSel={},clientSelOnly=false;
+// 客户页「冲突筛选」（2026-11-29）：与搜索/类型/地区是「与」关系
+var currentConflictFilter='all';
+function onConflictFilterChange(){
+  var sel=document.getElementById('conflict-filter');
+  currentConflictFilter=sel?sel.value:'all';
+  clientPage=1;
+  renderList();
+}
+/** 从卡片上的冲突徽标点进来：打开 360 后直接落到联系人页签，方便就地处理 */
+async function openClient360Conflicts(id){
+  try{
+    await openClient360(id);
+    if(String(c360ClientId)===String(id))switchClient360Tab('contacts');
+  }catch(e){console.error(e)}
+}
+/** 刷新冲突筛选下拉的计数（复用 renderList 已算好的统计，不多扫一遍库） */
+function updateConflictFilterCounts(cnt){
+  var sel=document.getElementById('conflict-filter');
+  if(!sel)return;
+  var labs={all:'冲突：全部',any:'⚠️ 有冲突',conflict:'🔴 同号不同名',fill:'🟡 占位待补名',office:'📞 已标办公电话'};
+  for(var i=0;i<sel.options.length;i++){
+    var o=sel.options[i],v=o.value;
+    o.textContent=labs[v]+(v==='all'?'':'（'+(cnt[v]||0)+'）');
+  }
+}
 var orderPage=1,_orderPageSizeOverride=0,_orderFiltered=[];
 
 // 联系人索引：避免每次搜索/渲染都 O(n×m) 遍历 allContacts
@@ -951,6 +976,18 @@ document.addEventListener('keydown',function(e){
 function renderList(){
   var q=(document.getElementById('search-input').value||'').trim().toLowerCase();
   var list=allClients;
+  // 联系人冲突统计一次算全量：筛选、卡片徽标、下拉计数共用（口径见 clientConflictStats）
+  var _cstMap={},_cstCnt={any:0,conflict:0,fill:0,office:0};
+  for(var ci=0;ci<allClients.length;ci++){
+    var cc=allClients[ci];if(!cc||cc.deleted_at)continue;
+    var cs=clientConflictStats(cc,contactsOf(cc.id));
+    _cstMap[cc.id]=cs;
+    if(cs.total>0)_cstCnt.any++;
+    if(cs.conflict>0)_cstCnt.conflict++;
+    if(cs.fill>0)_cstCnt.fill++;
+    if(cs.office>0)_cstCnt.office++;
+  }
+  updateConflictFilterCounts(_cstCnt);
   if(q) list=list.filter(function(c){
     // 项目名 / 中标单位 / 中标人 / 甲方负责人改到「项目标讯」页搜索，
     // 客户页只保留客户自身信息（名称、地址、备注、属性、联系人），不再解析 projects。
@@ -972,6 +1009,15 @@ function renderList(){
   });
   // 地区筛选：放在类型之后，与搜索、类型是「与」关系；批量归类的「当前筛选结果」也跟着收敛
   if(currentProvince&&currentProvince!=='all') list=list.filter(clientProvinceHit);
+  // 冲突筛选：同上，与搜索/类型/地区是「与」关系
+  if(currentConflictFilter&&currentConflictFilter!=='all') list=list.filter(function(c){
+    var s=_cstMap[c.id]||{conflict:0,fill:0,office:0,total:0};
+    if(currentConflictFilter==='any')return s.total>0;
+    if(currentConflictFilter==='conflict')return s.conflict>0;
+    if(currentConflictFilter==='fill')return s.fill>0;
+    if(currentConflictFilter==='office')return s.office>0;
+    return true;
+  });
   // 排序：默认「最近修改」排前面；显式排一次，避免被别的模块懒加载的数组顺序带偏
   list=sortClientsByMode(list,clientSortModeOf());
   // 名称完全匹配的排最前：搜「重庆市公安局」不该被「重庆市公安局XX分局」顶掉
@@ -992,7 +1038,7 @@ function renderList(){
   // Stats
   var statsBar=document.getElementById('stats-bar');
   var totalContacts=allContacts.length;
-  var hasFilter=(currentFilter!=='all')||q||(currentProvince&&currentProvince!=='all');
+  var hasFilter=(currentFilter!=='all')||q||(currentProvince&&currentProvince!=='all')||(currentConflictFilter&&currentConflictFilter!=='all');
   statsBar.innerHTML=
     '<div class="stat-card"><div class="stat-num">'+visible.length+'</div><div class="stat-label">'+((clientBulkMode&&clientSelOnly)?'已选客户':(hasFilter?'筛选结果':'客户总数'))+'</div></div>'+(
     hasFilter?'<div class="stat-card"><div class="stat-num">'+allClients.length+'</div><div class="stat-label">全部客户</div></div>':'')+
@@ -1039,10 +1085,15 @@ function renderList(){
       var _srcBadge=(typeof isAiSource==='function'&&isAiSource(c.source))
         ?'<span class="card-source-badge" title="由招标公告自动采集录入">🤖 '+h(c.source)+'</span>':'';
       var _provBadge=provBadgeHtml(c);   // 重庆不显示（默认大本营），外地客户标出省份
+      var _cst=_cstMap[c.id]||{total:0,conflict:0,fill:0,office:0};
+      // 冲突徽标：点它直达 360 的联系人页签；多选模式下不拦截点击，仍走勾选
+      var _cfBadge=_cst.total
+        ?'<span class="card-conflict-badge"'+(clientBulkMode?'':' onclick="event.stopPropagation();openClient360Conflicts(\''+c.id+'\')"')+' title="同号不同名 '+_cst.conflict+' 处 · 占位待补名 '+_cst.fill+' 处；点此直接进入联系人页处理">⚠️ '+_cst.total+'</span>'
+        :(_cst.office?'<span class="card-office-badge" title="已标注 '+_cst.office+' 处疑似单位办公电话">📞 '+_cst.office+'</span>':'');
       html+='<div class="client-card'+(clientBulkMode?' bulk-mode':'')+(_sel?' selected':'')+'" onclick="'+(clientBulkMode?'clientToggleSel(\''+c.id+'\')':'openClient360(\''+c.id+'\')')+'">'+
         (clientBulkMode?'<div class="card-check'+(_sel?' on':'')+'">✓</div>':'')+
         (badges?'<div class="card-types">'+badges+'</div>':'')+
-        '<div class="card-name">'+h(c.name)+(_provBadge?' '+_provBadge:'')+(_srcBadge?' '+_srcBadge:'')+(gradeBadge?' '+gradeBadge:'')+'</div>'+
+        '<div class="card-name">'+h(c.name)+(_provBadge?' '+_provBadge:'')+(_srcBadge?' '+_srcBadge:'')+(_cfBadge?' '+_cfBadge:'')+(gradeBadge?' '+gradeBadge:'')+'</div>'+
         (c.address?'<div class="card-addr">📍 '+h(c.address)+'</div>':'')+
         (contactHtml?'<div class="card-contact">'+contactHtml+'</div>':'');
       var osum=getClientOrderSummary(c.id);
