@@ -2417,7 +2417,25 @@ function selectLeadContact(idx){
 }
 
 
-function openLeadForm(id){
+/** 线索状态下拉补齐。
+ *  converted / pending 是采集侧写入的状态，不在静态 options 里；直接 el.value= 会**静默回落到第一项「新线索」**，
+ *  一保存就把「已转客户」的标讯改成新线索（又进公海、被重复跟进转客户）。这里按需补一个 option 再选中。 */
+function _lfSetStatus(v){
+  var el=document.getElementById('lf-status');if(!el)return;
+  var sv=String(v||'new'),i;
+  var dyn=el.querySelectorAll('option[data-dyn="1"]');
+  for(i=0;i<dyn.length;i++)dyn[i].parentNode.removeChild(dyn[i]);
+  var has=false;
+  for(i=0;i<el.options.length;i++){if(el.options[i].value===sv){has=true;break}}
+  if(!has){
+    var op=document.createElement('option');
+    op.value=sv;op.setAttribute('data-dyn','1');
+    op.textContent=(sv==='converted'?'已转客户（采集转入）':(sv==='pending'?'待审核（采集）':sv));
+    el.appendChild(op);
+  }
+  el.value=sv;
+}
+function openLeadForm(id,leadObj){
   leadEditId=id||null;
   document.getElementById('lead-form-title').textContent=id?'编辑线索':'新建线索';
   document.getElementById('lead-btn-delete').classList.toggle('hidden',!id);
@@ -2447,7 +2465,12 @@ function openLeadForm(id){
   document.getElementById('lf-creator').value='';
   document.getElementById('lf-created-at').value='';
   if(id){
-    var l=(allLeads||[]).concat(poolLeads||[]).concat(pendingLeads||[]).find(function(x){return x.id==id||String(x.id)===String(id)});
+    // 查找源必须带上 _gsLeads（全库搜索自己分页拉的全量）：
+    // poolLeads 明确排除 status='converted'，已转客户的采集线索只存在于 _gsLeads 里，
+    // 少了这一路就会 find 不到 → 弹出全空表单。
+    var _src=(allLeads||[]).concat(poolLeads||[]).concat(pendingLeads||[])
+      .concat((typeof _gsLeads!=='undefined'&&_gsLeads)?_gsLeads:[]);
+    var l=leadObj||_src.find(function(x){return x&&(x.id==id||String(x.id)===String(id))});
     if(l){
       document.getElementById('lf-name').value=l.name||'';
       document.getElementById('lf-contact-name').value=l.contact_name||'';
@@ -2465,7 +2488,7 @@ function openLeadForm(id){
       document.getElementById('lf-scale').value=l.scale||'';
       document.getElementById('lf-max-recycle').value=l.max_recycle_count||3;
       document.getElementById('lf-recycle-days').value=l.recycle_days||30;
-      document.getElementById('lf-status').value=l.status||'new';
+      _lfSetStatus(l.status);
       document.getElementById('lf-notes').value=l.notes||'';
       document.getElementById('lf-project-name').value=l.project_name||'';
       document.getElementById('lf-client-id').value=l.client_id||'';
@@ -2477,8 +2500,15 @@ function openLeadForm(id){
       document.getElementById('lf-department').value=l.department||'';
       document.getElementById('lf-creator').value=l.creator||'';
       document.getElementById('lf-created-at').value=l.created_at?new Date(l.created_at).toLocaleString('zh-CN'):'';
-      // 同步关联客户的最新信用代码、地址、行业、联系人
-      syncLeadFromClient(l.client_id);
+      // 已转客户的标讯：标题标出来，别让人以为在编辑一条还没跟的普通线索
+      if(l.status==='converted'){
+        document.getElementById('lead-form-title').textContent='标讯详情 · 已转客户';
+      }
+      // 同步关联客户的最新信用代码、地址、行业、联系人（已转客户的线索只有 converted_client_id）
+      syncLeadFromClient(l.client_id||l.converted_client_id);
+    }else{
+      // 静默空表单最坑：用户点了「编辑」看到一片空白，以为数据没了。查不到就明说。
+      showToast('未找到这条线索（可能已删除或数据未加载），请刷新后重试','error');
     }
   }
   document.getElementById('lead-form-modal').classList.remove('hidden');

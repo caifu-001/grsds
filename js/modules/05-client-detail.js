@@ -1195,9 +1195,12 @@ function gsOpenItem(it){
   }
   else if(it.type==='order'){closeGlobalSearch();switchTab('orders');setTimeout(function(){openOrderForm(it.id)},80);}
   else if(it.type==='lead'){
+    // 招标项目是 lead_pool 里的独立标讯，直接弹「标讯详情」（只读，含中标单位/金额/公告链接）。
+    // ⛔ 不能再直接 openLeadForm：全库搜索用的是 _gsLeads 单独拉的全量，
+    //    其中 status='converted'（已转客户）的行既不在 poolLeads 也不在 allLeads，
+    //    openLeadForm 里 find 不到 → 弹出一个全空的编辑表单（用户反馈「弹窗里面是空的」）。
     closeGlobalSearch();
-    showLeads();
-    setTimeout(function(){try{openLeadForm(it.id)}catch(e){showToast('打开线索失败','error')}},120);
+    openNoticeDetail(it.id);
   }
   else if(it.type==='project'){
     closeGlobalSearch();switchTab('projects');
@@ -1210,6 +1213,143 @@ function gsOpenItem(it){
       setTimeout(tryOpen,120);
     })();
   }
+}
+
+// ============================================================
+// 标讯详情（招标项目 · 只读）
+// ------------------------------------------------------------
+// 场景：搜「重庆森威电子有限公司」→ 命中「框架协议类网站采购 · 重庆市渝北区财政局」，
+// 点开要看的就是这条标讯本身：采购人、项目、中标单位、金额、日期、公告原文。
+// 原来直接复用「编辑线索」表单有两处硬伤：
+//   ① 采集线索里 status='converted'（已转客户）的行既不在 poolLeads 也不在 allLeads，
+//      openLeadForm 里 find 不到 → 弹出全空表单（用户反馈「弹窗里面是空的」）；
+//   ② 就算查到了，表单也没有中标单位/中标金额/公告链接这些字段，等于看不到标讯内容。
+// 所以这里单独做一个只读详情，编辑仍走原表单（显式点「编辑线索」）。
+// ============================================================
+var _ndLeadId=null,_ndLeadObj=null;
+function _ndStatusText(s){
+  var m={new:'新线索',assigned:'已分配',contacted:'已联系',converted:'已转客户',junk:'无效',pending:'待审核'};
+  return m[s]||s||'-';
+}
+/** 四个池子都找一遍：我的线索 / 公海 / 待审核 / 全库搜索自己拉的全量（含已转客户） */
+function _ndFindLead(id){
+  var pools=[allLeads,poolLeads,pendingLeads,(typeof _gsLeads!=='undefined'?_gsLeads:null)],i,j,p;
+  for(i=0;i<pools.length;i++){
+    p=pools[i];if(!p||!p.length)continue;
+    for(j=0;j<p.length;j++){if(p[j]&&String(p[j].id)===String(id))return p[j]}
+  }
+  return null;
+}
+function _ndPackages(l){
+  var v=l&&l.win_packages;
+  if(!v)return [];
+  if(Array.isArray(v))return v;
+  try{var a=JSON.parse(v);return Array.isArray(a)?a:[]}catch(e){return []}
+}
+function _ndPhoneText(l){
+  var out=[];
+  function add(v){
+    String(v||'').split(/[\/、,，;；]+/).forEach(function(x){
+      x=String(x||'').trim();
+      if(x&&out.indexOf(x)<0)out.push(x);
+    });
+  }
+  add(l.contact_mobile);add(l.contact_phone);
+  return out.join(' / ');
+}
+function closeNoticeDetail(){
+  var m=document.getElementById('notice-detail-modal');if(m)m.classList.add('hidden');
+  _ndLeadId=null;_ndLeadObj=null;
+}
+function openNoticeDetail(id){
+  var l=_ndFindLead(id);
+  if(!l){showToast('这条标讯还没加载出来，请刷新页面后重试','error');return}
+  _ndLeadId=String(id);_ndLeadObj=l;
+  var bodyEl=document.getElementById('nd-body');
+  if(!bodyEl)return;
+  var titleEl=document.getElementById('nd-title');
+  var main=l.project_name||l.name||'(未命名标讯)';
+  if(titleEl)titleEl.textContent='📄 标讯详情';
+
+  var cliId=l.converted_client_id||l.client_id||'';
+  var cliObj=cliId?_clientById(cliId):null;
+  var cliName=(cliObj&&cliObj.name)||'';
+
+  var rows=[];
+  rows.push(['项目名称',main]);
+  if(l.name&&l.name!==main)rows.push(['采购人',l.name]);
+  if(l.buyer_norm&&l.buyer_norm!==l.name)rows.push(['采购人（归一）',l.buyer_norm]);
+  if(l.project_no)rows.push(['项目编号',l.project_no]);
+  if(l.region)rows.push(['所属地区',l.region]);
+  if(l.industry)rows.push(['行业',l.industry]);
+  if(l.budget)rows.push(['项目预算',formatMoney(l.budget)]);
+  if(l.win_bidder)rows.push(['中标单位',l.win_bidder]);
+  if(l.win_amount)rows.push(['中标金额',formatMoney(l.win_amount)]);
+  if(l.win_date)rows.push(['中标日期',String(l.win_date).slice(0,10)]);
+  if(l.publish_date)rows.push(['公告日期',String(l.publish_date).slice(0,10)]);
+  var ph=_ndPhoneText(l);
+  if(l.contact_name||ph)rows.push(['联系人',[l.contact_name,ph].filter(Boolean).join(' · ')]);
+  if(l.address)rows.push(['地址',l.address]);
+  rows.push(['状态',_ndStatusText(l.status)+(l.review_status==='pending'?'（待审核）':'')]);
+
+  var html='';
+  if(l.converted_client_id){
+    html+='<div class="nd-tip">♻️ 这条标讯已转为客户'+(cliName?('「'+escHtml(cliName)+'」'):'')+'，改动会同步到该标讯记录；要看客户全貌请用下方按钮。</div>';
+  }
+  for(var i=0;i<rows.length;i++){
+    html+='<div class="c360-info-row"><span class="c360-info-label">'+escHtml(rows[i][0])+'</span>'
+      +'<span class="c360-info-value">'+escHtml(rows[i][1]||'-')+'</span></div>';
+  }
+  // 分包中标明细：一个项目分几包，各包可能不同公司中标
+  var packs=_ndPackages(l);
+  if(packs.length){
+    html+='<div class="c360-card-title" style="margin-top:12px">📦 分包中标明细</div>';
+    for(var k=0;k<packs.length;k++){
+      var pk=packs[k]||{},seg=[];
+      if(pk.bidder)seg.push('中标：'+pk.bidder);
+      if(pk.amount)seg.push('金额 '+formatMoney(pk.amount));
+      if(pk.budget)seg.push('预算 '+formatMoney(pk.budget));
+      if(pk.name)seg.push(String(pk.name));
+      html+='<div class="c360-info-row"><span class="c360-info-label">标包 '+(k+1)+'</span>'
+        +'<span class="c360-info-value">'+escHtml(seg.join(' · ')||'-')+'</span></div>';
+    }
+  }
+  var u=String(l.source_url||'');
+  if(/^https?:\/\//i.test(u)){
+    html+='<div class="c360-info-row"><span class="c360-info-label">公告原文</span>'
+      +'<span class="c360-info-value"><a href="'+escHtml(u)+'" target="_blank" rel="noopener">打开公告链接 ↗</a></span></div>';
+  }
+  if(l.notes){
+    html+='<div class="c360-card-title" style="margin-top:12px">📝 备注 / 采集证据</div>'
+      +'<div class="nd-notes">'+escHtml(l.notes)+'</div>';
+  }
+  if(cliId){
+    html+='<div class="nd-foot-hint">客户档案：'+escHtml(cliName||cliId.slice(0,8))+'（用下方「打开客户档案」查看全貌）</div>';
+  }
+  bodyEl.innerHTML=html;
+  var cb=document.getElementById('nd-client-btn');
+  if(cb){
+    if(cliId)cb.classList.remove('hidden');
+    else cb.classList.add('hidden');
+  }
+  document.getElementById('notice-detail-modal').classList.remove('hidden');
+}
+function ndOpenClient(){
+  var l=_ndLeadObj;if(!l)return;
+  var cid=l.converted_client_id||l.client_id||'';
+  closeNoticeDetail();
+  if(!cid){showToast('这条标讯没有关联客户','error');return}
+  switchTab('clients');
+  setTimeout(function(){openClient360(cid)},80);
+}
+function ndEditLead(){
+  var id=_ndLeadId,obj=_ndLeadObj;
+  closeNoticeDetail();
+  showLeads();
+  // 把对象一起带过去：数组里查不到时（已转客户/未加载）也能把表单填满
+  setTimeout(function(){
+    try{openLeadForm(id,obj)}catch(e){console.error(e);showToast('打开线索失败','error')}
+  },120);
 }
 document.addEventListener('keydown',function(e){
   var key=e.key||'';
