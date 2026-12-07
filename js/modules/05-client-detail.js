@@ -910,7 +910,8 @@ function gsCollect(q, cap){
       group:'中标记录',icon:'🏆',
       title:pr.cname||'(未命名客户)',
       sub:[pr.title,pr.bidderAll?'中标：'+pr.bidderAll:'',pr.date].filter(Boolean).join(' · '),
-      type:'clientproj',id:pr.cid,clientId:pr.cid,name:pr.title
+      // clientproj：打开甲方客户 360 并定位到这一条中标记录（projIdx = clients.projects 下标，projTitle 兜底）
+      type:'clientproj',id:pr.cid,clientId:pr.cid,name:pr.title,projIdx:pr.idx,projTitle:pr.title
     });
     n++;
   }
@@ -1062,7 +1063,10 @@ function _projIndex(){
       var title=String(p.project_name||p.name||'').trim()||'(未命名项目)';
       var hay=[c.name,title,bidders.join(' '),p.bidder_phone,
         p.client_owner,p.notes,p.bid_amount,p.project_no].join(' ').toLowerCase();
-      out.push({cid:c.id,cname:c.name||'',title:title,bidder:bidders[0]||'',bidderAll:bidders.join('、'),date:p.bidding_date||p.date||'',hay:hay});
+      // idx = 该客户 clients.projects 数组下标，客户 360 里项目折叠卡的 data-fold 就是「pj:<cid>:<idx>」，
+      // 点中标记录时靠它精确定位到那一条（标题兜底，见 c360FocusProject）
+      out.push({cid:c.id,cname:c.name||'',idx:j,title:title,bidder:bidders[0]||'',
+        bidderAll:bidders.join('、'),date:p.bidding_date||p.date||'',hay:hay});
     }
   }
   _projIdxCache=out;_projIdxLen=allClients.length;_projIdxAt=now;
@@ -1173,9 +1177,16 @@ function gsOpenItem(it){
   if(!it)return;
   if(it.type==='client'){closeGlobalSearch();openClient360(it.id);}
   else if(it.type==='clientproj'){
-    // 中标记录：打开项目所属的甲方客户 360（项目本身挂在客户的 projects 里，没有独立详情页）
+    // 中标记录：打开项目所属的甲方客户 360，并自动展开/滚动/高亮到「这一条」标讯
+    // （项目本身挂在客户的 projects 里，没有独立详情页，所以要定位到 360 里的项目折叠卡）
     closeGlobalSearch();
-    if(it.clientId){switchTab('clients');setTimeout(function(){openClient360(it.clientId)},80)}
+    var _cid=it.clientId||it.id;
+    if(!_cid){showToast('未找到该标讯所属客户','error');return}
+    switchTab('clients');
+    setTimeout(function(){
+      if(typeof openClient360AtProject==='function')openClient360AtProject(_cid,it.projIdx,it.projTitle||it.name);
+      else openClient360(_cid);
+    },80);
   }
   else if(it.type==='contact'){
     closeGlobalSearch();

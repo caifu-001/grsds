@@ -33,6 +33,52 @@ async function openClient360(clientId){
   document.getElementById('client360-modal').classList.remove('hidden');
 }
 
+// ============================================================
+// 从全库搜索「中标记录」直接跳到 360 里的那一条标讯
+//   场景：搜「重庆光磊科技有限公司」→ 命中「重庆工贸职业技术学院」的一条中标记录 →
+//   点开不该只停在 360 顶部（项目一多就得自己翻），要自动展开、滚到、闪一下那一条。
+//   projIdx = clients.projects 数组下标（360 项目折叠卡的 data-fold 就是 pj:<cid>:<idx>）
+//   projTitle = 项目名，下标漂了（客户数据重载/项目被删）时按名字兜底
+// ============================================================
+async function openClient360AtProject(clientId,projIdx,projTitle){
+  await openClient360(clientId);
+  c360FocusProject(projIdx,projTitle);
+}
+function c360FocusProject(projIdx,projTitle){
+  var body=document.getElementById('c360-body');
+  if(!body)return false;
+  var boxes=body.querySelectorAll('.c360-fold[data-kind="pj"]');
+  if(!boxes.length)return false;
+  var box=null,i;
+  // ① 先按项目名精确匹配（最稳，不受数组顺序变化影响）
+  var want=String(projTitle||'').replace(/\s+/g,'');
+  if(want){
+    for(i=0;i<boxes.length;i++){
+      var tEl=boxes[i].querySelector('.c360-fold-title');
+      var t=String(tEl?tEl.textContent:'').replace(/\s+/g,'');
+      if(t===want){box=boxes[i];break}
+    }
+  }
+  // ② 名字对不上（改名/带「（第二次）」等差异）→ 退回下标
+  if(!box){
+    var idx=parseInt(projIdx,10);
+    if(!isNaN(idx)&&idx>=0&&idx<boxes.length)box=boxes[idx];
+  }
+  if(!box)return false;
+  // 展开这一条：写进 _c360Fold，切 tab 回来仍是展开状态
+  if(typeof c360FoldSet==='function')c360FoldSet(box,true);
+  else box.classList.remove('collapsed');
+  // 闪一下，让用户一眼看到是哪条
+  box.classList.remove('c360-flash');
+  void box.offsetWidth;                 // 强制重排，否则同一个 class 第二次加不会有动画
+  box.classList.add('c360-flash');
+  setTimeout(function(){
+    try{box.scrollIntoView({block:'center',behavior:'smooth'})}catch(e){try{box.scrollIntoView()}catch(e2){}}
+  },200);
+  setTimeout(function(){box.classList.remove('c360-flash')},2800);
+  return true;
+}
+
 function switchClient360Tab(tab){
   c360ActiveTab=tab;
   var tabs=document.querySelectorAll('.client-360-tab');

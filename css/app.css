@@ -1136,6 +1136,14 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;box
 .c360-fold-sum{flex:0 1 auto;max-width:46%;font-weight:400;font-size:11px;color:var(--text3);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:auto}
 .c360-fold-body{margin-top:6px}
 .c360-fold.collapsed .c360-fold-body{display:none}
+/* 全库搜索点「中标记录」→ 定位到 360 里这一条时描边闪两下，避免用户还得自己找是哪条 */
+.c360-fold.c360-flash{animation:c360flash 2.4s ease-out}
+@keyframes c360flash{
+  0%{box-shadow:0 0 0 0 rgba(99,102,241,0);outline:3px solid transparent;outline-offset:2px}
+  18%{box-shadow:0 0 0 6px var(--primary-glow);outline:3px solid var(--primary);outline-offset:2px}
+  72%{box-shadow:0 0 0 6px var(--primary-glow);outline:3px solid var(--primary);outline-offset:2px}
+  100%{box-shadow:0 0 0 0 rgba(99,102,241,0);outline:3px solid transparent;outline-offset:2px}
+}
 /* 联系人条目：底色与边框沿用 .c360-contact-item，这里只把折叠态的外边距压紧 */
 .c360-contact-item.c360-fold{background:var(--bg)}
 .c360-contact-item.c360-fold .c360-fold-head{font-weight:400}
