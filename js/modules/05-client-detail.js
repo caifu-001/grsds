@@ -895,9 +895,17 @@ function gsCollect(q, cap){
   // 这是「搜一家公司，除了它自己还要看它在哪些客户的中标记录里」的关键数据源
   n=0;
   var _pi=_projIndex();
-  for(i=0;i<_pi.length&&n<lim;i++){
+  var _pStrict=[],_pLoose=[];
+  for(i=0;i<_pi.length;i++){
     var pr=_pi[i];
-    if(!searchHit(pr.hay,q))continue;
+    if(searchHit(pr.hay,q))_pStrict.push(pr);
+    // 宽松只对「甲方名 + 中标单位名」做（别拿长文本做 2 字滑窗，否则全中）
+    else if(fuzzyHit(pr.cname+' '+pr.bidderAll,q))_pLoose.push(pr);
+  }
+  // 精确命中够多就不掺宽松结果，避免「重庆市公安局」被各区县局稀释
+  var _pUse=_pStrict.length>=3?_pStrict:_pStrict.concat(_pLoose);
+  for(i=0;i<_pUse.length&&n<lim;i++){
+    var pr=_pUse[i];
     out.push({
       group:'中标记录',icon:'🏆',
       title:pr.cname||'(未命名客户)',
@@ -911,14 +919,17 @@ function gsCollect(q, cap){
   // 放在「中标记录」之后，是搜一家集成商时最该先看到的内容
   n=0;
   var _leads=_gsLeadsAll();
-  var _lhits=[];
+  var _lStrict=[],_lLoose=[];
   for(i=0;i<_leads.length;i++){
     var l=_leads[i];
     if(!l)continue;
     var hay4=[l.name,l.project_name,l.contact_name,l.contact_mobile,l.contact_phone,l.buyer_norm,
       l.win_bidder,arrText(l.win_packages),l.notes,l.region,l.industry,l.project_no,l.source_url,l.address].join(' ');
-    if(hay4.toLowerCase().indexOf(q)>=0)_lhits.push(l);
+    if(hay4.toLowerCase().indexOf(q)>=0){_lStrict.push(l);continue}
+    var orgHay=[l.name,l.buyer_norm,l.win_bidder,arrText(l.win_packages)].join(' ');
+    if(fuzzyHit(orgHay,q))_lLoose.push(l);
   }
+  var _lhits=_lStrict.length>=3?_lStrict:_lStrict.concat(_lLoose);
   // 「近期招标」——按中标/公告日期倒序，最近的排前面
   _lhits.sort(function(a,b){
     var da=_leadDate(a),db=_leadDate(b);
@@ -955,6 +966,31 @@ function gsCollect(q, cap){
     if((p.name||'').toLowerCase().indexOf(q)>=0){out.push({group:'项目',icon:'📋',title:p.name||'(未命名)',sub:(p.status||p.stage||'')+'',type:'project',id:p.id,name:p.name});n++}
   }
   return out;
+}
+
+/** 单位名宽松匹配：解决「重庆移动」↔「中国移动通信集团重庆有限公司」这类简称/全称差异。
+ *  只对「单位名」字段用，不用于长文本，否则 2 字滑窗在长文里几乎必中，全是噪音。 */
+var _ORG_STOP = ['股份有限公司', '有限责任公司', '有限公司', '分公司', '公司', '集团', '重庆市', '重庆', '中国', '股份'];
+function _orgCore(s) {
+  s = String(s || '').toLowerCase().replace(/[\s（）()【】\[\]、,，.。·\-—_]/g, '');
+  for (var i = 0; i < _ORG_STOP.length; i++) s = s.split(_ORG_STOP[i]).join('');
+  return s;
+}
+function fuzzyHit(hay, q) {
+  var h = String(hay || '').toLowerCase();
+  var s = String(q || '').toLowerCase().trim();
+  if (!s) return true;
+  if (h.indexOf(s) >= 0) return true;
+  var core = _orgCore(s);
+  if (core.length < 2) return false;          // 全被停用词吃掉（如只搜「重庆」）→ 交给严格匹配
+  if (h.indexOf(core) >= 0) return true;      // 「重庆信安…有限公司」→「信安网络安全等级测评」
+  if (core.length >= 4) {                     // 语序不同：核心词按 2 字滑窗全中才算
+    for (var i = 0; i + 2 <= core.length; i++) {
+      if (h.indexOf(core.substr(i, 2)) < 0) return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 /** 数组/JSON 文本统一拍平成一行可搜索文本
