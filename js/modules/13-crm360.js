@@ -141,20 +141,27 @@ function c360FocusProject(projIdx,projTitle,extra){
       if(hitB){target=i;break}
     }
   }
-  // ④ 项目名严格相等
+  // ④ 下标 + 项目名一致：搜索侧的 idx 与 360 渲染同源（两边都取 client360ProjectsOf），
+  //    框架协议客户几十条同名项目里，这比「按名称找第一个」可靠得多
+  if(target<0&&want){
+    var idxOK=parseInt(projIdx,10);
+    if(!isNaN(idxOK)&&idxOK>=0&&idxOK<projs.length
+      &&c360NormTitle(projs[idxOK]&&projs[idxOK].project_name)===want)target=idxOK;
+  }
+  // ⑤ 项目名严格相等
   if(target<0&&want){
     for(i=0;i<projs.length;i++){
       if(c360NormTitle(projs[i]&&projs[i].project_name)===want){target=i;break}
     }
   }
-  // ⑤ 项目名互相包含（「（第二次）」「-1」这类后缀差异）
+  // ⑥ 项目名互相包含（「（第二次）」「-1」这类后缀差异）
   if(target<0&&want){
     for(i=0;i<projs.length;i++){
       var pn=c360NormTitle(projs[i]&&projs[i].project_name);
       if(pn&&(pn.indexOf(want)>=0||want.indexOf(pn)>=0)){target=i;break}
     }
   }
-  // ⑥ 下标兜底（搜索侧的 idx 与 360 渲染顺序同源）
+  // ⑦ 下标兜底（搜索侧的 idx 与 360 渲染顺序同源）
   if(target<0){
     var idx=parseInt(projIdx,10);
     if(!isNaN(idx)&&idx>=0&&idx<projs.length)target=idx;
@@ -565,7 +572,23 @@ async function renderClient360Overview(c,orders){
         pfields.push(['中标金额合计',pr.bid_amount?formatMoney(pr.bid_amount):'-']);
         pfields.push(['甲方负责人',ocTxt]);
       }else{
-        pfields=[['招标日期',pr.bidding_date||'-'],['中标人',bidderLabel(pr)||'-'],['中标人电话',pr.bidder_phone||'-'],['中标公司',bcTxt],['项目预算',pr.project_budget?formatMoney(pr.project_budget):'-'],['中标金额',pr.bid_amount?formatMoney(pr.bid_amount):'-'],['甲方负责人',ocTxt]];
+        // 「中标人」在项目数据里既可能是公司名（旧采集）也可能是联系人（bidder_contacts），
+        // 混用同一个标签会让人以为「中标人 尚云兰」是另一家单位 —— 有联系人时分开写。
+        var _bps=(typeof projectBidderPersonsOf==='function')?projectBidderPersonsOf(pr).filter(function(o){return String(o.name||'').trim()}):[];
+        var _pcos=projectBiddersOf(pr)||[];
+        var _isPerson=false;
+        if(_bps.length){
+          var _nm0=c360NormTitle(_bps[0].name);
+          var _isCo=false;
+          for(var _ci2=0;_ci2<_pcos.length;_ci2++){if(c360NormTitle(_pcos[_ci2])===_nm0){_isCo=true;break}}
+          _isPerson=!_isCo;
+        }
+        if(_isPerson){
+          var _plist=_bps.map(function(o){return String(o.name).trim()+(String(o.phone||'').trim()?'（'+String(o.phone).trim()+'）':'')}).join('、');
+          pfields=[['招标日期',pr.bidding_date||'-'],['中标公司',bcTxt],['中标联系人',_plist],['项目预算',pr.project_budget?formatMoney(pr.project_budget):'-'],['中标金额',pr.bid_amount?formatMoney(pr.bid_amount):'-'],['甲方负责人',ocTxt]];
+        }else{
+          pfields=[['招标日期',pr.bidding_date||'-'],['中标人',bidderLabel(pr)||'-'],['中标人电话',pr.bidder_phone||'-'],['中标公司',bcTxt],['项目预算',pr.project_budget?formatMoney(pr.project_budget):'-'],['中标金额',pr.bid_amount?formatMoney(pr.bid_amount):'-'],['甲方负责人',ocTxt]];
+        }
       }
       for(var pf=0;pf<pfields.length;pf++)html+='<div class="c360-info-row" style="font-size:12px"><span class="c360-info-label">'+pfields[pf][0]+'</span><span class="c360-info-value">'+h(pfields[pf][1])+'</span></div>';
       // 复购项目：这一单是把老项目又做了一遍。标在卡上，销售一眼能看出「这个客户会回头」

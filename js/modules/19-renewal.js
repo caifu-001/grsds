@@ -155,6 +155,23 @@ function rnMoney(v){
 //                        本功能上线前录的项目没有这个字段，不做推定的话
 //                        所有存量客户都会被算成「从没复购过」，统计永远是 0。
 // ============================================================
+/** 两条同名项目的「中标单位」是否有交集。
+ *  没有交集 = 不是同一家续做，不算复购。
+ *  任一方没写中标单位时返回 true（无法判断，沿用旧口径「同名就算」），
+ *  否则招标阶段还没定标的项目会突然全部不算复购。 */
+function rnBidderOverlap(a,b){
+  if(typeof projectBiddersOf!=='function')return true;
+  var A=projectBiddersOf(a)||[],B=projectBiddersOf(b)||[];
+  if(!A.length||!B.length)return true;
+  for(var i=0;i<A.length;i++){
+    var x=rnNormName(A[i]);
+    if(!x)continue;
+    for(var j=0;j<B.length;j++){
+      if(x===rnNormName(B[j]))return true;
+    }
+  }
+  return false;
+}
 function projectRenewalOf(p,allProjs){
   var prev=null;
   if(p&&allProjs&&allProjs.length){
@@ -168,6 +185,10 @@ function projectRenewalOf(p,allProjs){
         if(rnNormName(q.project_name)!==nm)continue;
         var qd=String(q.bidding_date||'').slice(0,10);
         if(!qd||qd>=self)continue;          // 只要更早的那一次
+        // 同名 ≠ 复购：框架协议类客户一次征集、几十家分别签约，项目名全都一样，
+        // 中标单位却是不同公司（渝北区财政局 37 条同名 = 三成佩奇 / 森威 / 天才电子各签各的）。
+        // 双方都写了中标单位又完全不重叠 → 不是同一家续做，跳过这一条候选。
+        if(!rnBidderOverlap(p,q))continue;
         if(!prev||qd>String(prev.bidding_date||'').slice(0,10))prev=q;
       }
     }

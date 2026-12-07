@@ -906,12 +906,18 @@ function gsCollect(q, cap){
   var _pUse=_pStrict.length>=3?_pStrict:_pStrict.concat(_pLoose);
   for(i=0;i<_pUse.length&&n<lim;i++){
     var pr=_pUse[i];
+    // 副标题带金额和编号：框架协议类客户几十条同名「框架协议类网站采购」，
+    // 只写项目名+中标单位+日期，同一天多份合同时仍然分不清（与「招标项目」组口径保持一致）
+    var _subAmt=(pr.amount&&typeof fmtMoneyExact==='function')?fmtMoneyExact(pr.amount):'';
     out.push({
       group:'中标记录',icon:'🏆',
       title:pr.cname||'(未命名客户)',
-      sub:[pr.title,pr.bidderAll?'中标：'+pr.bidderAll:'',pr.date].filter(Boolean).join(' · '),
+      sub:[pr.title,pr.bidderAll?'中标：'+pr.bidderAll:'',_subAmt,pr.no,pr.date].filter(Boolean).join(' · '),
       // clientproj：打开甲方客户 360 并定位到这一条中标记录（projIdx = clients.projects 下标，projTitle 兜底）
-      type:'clientproj',id:pr.cid,clientId:pr.cid,name:pr.title,projIdx:pr.idx,projTitle:pr.title
+      // projNo / projBidder 必须一起传：同名项目（框架协议几十条同名）只有编号和中标单位能区分，
+      // 只给项目名会让 c360FocusProject 命中第一张同名卡，看起来就是「搜森威却显示三成佩奇」。
+      type:'clientproj',id:pr.cid,clientId:pr.cid,name:pr.title,projIdx:pr.idx,projTitle:pr.title,
+      projNo:pr.no,projBidder:pr.bidder,projAmount:pr.amount,projDate:pr.date,projUrl:pr.url
     });
     n++;
   }
@@ -1067,10 +1073,23 @@ function _projIndex(){
       var title=String(p.project_name||p.name||'').trim()||'(未命名项目)';
       var hay=[c.name,title,bidders.join(' '),p.bidder_phone,
         p.client_owner,p.notes,p.bid_amount,p.project_no].join(' ').toLowerCase();
+      // 主编号：project_no 字段优先，没有就从 notes 开头那处「合同公告 · XXX」/「招标编号 XXX」提，
+      // 与 13-crm360.js 的 c360MainNo、backfill-lead-projects.js 的 mainNoOf 同源。
+      // ⛔ 框架协议类客户（渝北区财政局 37 条项目全叫「框架协议类网站采购」）只能靠它区分，
+      //    只传项目名必然命中最先出现的那张卡 → 用户点了森威却看到三成佩奇。
+      var pno=String(p.project_no||'').trim();
+      if(!pno){
+        var _mt=String(p.notes||'').match(/合同公告\s*[·・]?\s*([A-Za-z0-9\-_\/\.]+)/)
+              ||String(p.notes||'').match(/招标编号[：:\s]*([A-Za-z0-9\-_\/\.]+)/);
+        if(_mt)pno=_mt[1];
+      }
+      // 公告链接：不能用 \S+，会把「；〔已人工确认〕」一起吞掉
+      var _mu=String(p.notes||'').match(/https?:\/\/[^\s；;，,）)〕」】]+/);
       // idx = 该客户 clients.projects 数组下标，客户 360 里项目折叠卡的 data-fold 就是「pj:<cid>:<idx>」，
       // 点中标记录时靠它精确定位到那一条（标题兜底，见 c360FocusProject）
       out.push({cid:c.id,cname:c.name||'',idx:j,title:title,bidder:bidders[0]||'',
-        bidderAll:bidders.join('、'),date:p.bidding_date||p.date||'',hay:hay});
+        bidderAll:bidders.join('、'),date:p.bidding_date||p.date||'',hay:hay,
+        no:pno,amount:p.bid_amount||p.amount||'',url:_mu?_mu[0]:''});
     }
   }
   _projIdxCache=out;_projIdxLen=allClients.length;_projIdxAt=now;
@@ -1187,8 +1206,9 @@ function gsOpenItem(it){
     var _cid=it.clientId||it.id;
     if(!_cid){showToast('未找到该标讯所属客户','error');return}
     switchTab('clients');
+    var _extra={no:it.projNo,bidder:it.projBidder,amount:it.projAmount,date:it.projDate,url:it.projUrl};
     setTimeout(function(){
-      if(typeof openClient360AtProject==='function')openClient360AtProject(_cid,it.projIdx,it.projTitle||it.name);
+      if(typeof openClient360AtProject==='function')openClient360AtProject(_cid,it.projIdx,it.projTitle||it.name,_extra);
       else openClient360(_cid);
     },80);
   }
