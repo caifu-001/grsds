@@ -869,7 +869,8 @@ function closeGlobalSearch(){
   var ov=document.getElementById('gs-overlay');if(ov)ov.classList.add('hidden');
   _gsItems=[];_gsIdx=-1;
 }
-function gsCollect(q){
+function gsCollect(q, cap){
+  var lim=cap||8;
   var out=[],i;
   if(!q)return out;
   // 客户
@@ -881,33 +882,53 @@ function gsCollect(q){
     if(searchHit(hay,q))_cc.push(_ci);
   }
   _cc=sortBySearchRank(_cc,q);
-  for(i=0;i<_cc.length&&n<8;i++){
+  for(i=0;i<_cc.length&&n<lim;i++){
     var c=_cc[i];
     out.push({group:'客户',icon:'🏢',title:c.name||'(未命名)',sub:[parseTypes(c.type).join('、'),c.address].filter(Boolean).join(' · '),type:'client',id:c.id});n++;
   }
   // 联系人
   n=0;
-  for(i=0;i<allContacts.length&&n<8;i++){
+  for(i=0;i<allContacts.length&&n<lim;i++){
     var co=allContacts[i];
-    var cl=null;for(var k=0;k<allClients.length;k++){if(allClients[k].id===co.client_id){cl=allClients[k];break}}
-    var hay2=(co.name||'')+' '+(co.dept||'')+' '+(co.position||'')+' '+(co.phone||'')+' '+(co.email||'')+' '+(cl?cl.name:'');
+    var cl=_clientById(co.client_id);
+    var hay2=(co.name||'')+' '+(co.dept||'')+' '+(co.position||'')+' '+(co.phone||'')+' '+(co.landline||'')+' '+(co.email||'')+' '+(cl?cl.name:'');
     if(hay2.toLowerCase().indexOf(q)>=0){out.push({group:'联系人',icon:'👤',title:co.name||'(未命名)',sub:[co.position,co.dept,cl?cl.name:''].filter(Boolean).join(' · '),type:'contact',id:co.id,clientId:co.client_id});n++}
   }
   // 订单
   n=0;
-  for(i=0;i<allOrders.length&&n<8;i++){
-    var o=allOrders[i],ocn='';
-    for(var m=0;m<allClients.length;m++){if(allClients[m].id===o.client_id){ocn=allClients[m].name;break}}
+  for(i=0;i<allOrders.length&&n<lim;i++){
+    var o=allOrders[i],oc=_clientById(o.client_id),ocn=oc?oc.name:'';
     var hay3=(o.order_number||'')+' '+(o.project_name||'')+' '+(o.notes||'')+' '+ocn;
     if(hay3.toLowerCase().indexOf(q)>=0){out.push({group:'订单',icon:'📦',title:'#'+(o.order_number||'')+(o.project_name?' · '+o.project_name:''),sub:[ocn,formatMoney(o._amount||0)].filter(Boolean).join(' · '),type:'order',id:o.id});n++}
   }
   // 项目
   n=0;
-  for(i=0;i<allProjects.length&&n<8;i++){
+  for(i=0;i<allProjects.length&&n<lim;i++){
     var p=allProjects[i];
     if((p.name||'').toLowerCase().indexOf(q)>=0){out.push({group:'项目',icon:'📋',title:p.name||'(未命名)',sub:(p.status||p.stage||'')+'',type:'project',id:p.id,name:p.name});n++}
   }
+  // 线索（公海 + 我的线索，未加载就是空，不报错）
+  n=0;
+  var _leads=(typeof allLeads!=='undefined'&&allLeads?allLeads:[]).concat(typeof poolLeads!=='undefined'&&poolLeads?poolLeads:[]);
+  for(i=0;i<_leads.length&&n<lim;i++){
+    var l=_leads[i];
+    if(!l)continue;
+    var hay4=[l.name,l.project_name,l.contact_name,l.contact_mobile,l.contact_phone,l.buyer_norm].join(' ');
+    if(hay4.toLowerCase().indexOf(q)>=0){
+      out.push({group:'线索',icon:'🎯',title:l.project_name||l.name||'(未命名线索)',sub:[l.name,l.contact_name].filter(Boolean).join(' · '),type:'lead',id:l.id});
+      n++;
+    }
+  }
   return out;
+}
+// 客户 id → 客户对象（全局搜索里原来每次都全表 for 循环找，条数一多就卡）
+var _clientIdxCache=null,_clientIdxSize=-1;
+function _clientById(id){
+  if(!_clientIdxCache||_clientIdxSize!==allClients.length){
+    _clientIdxCache={};_clientIdxSize=allClients.length;
+    for(var i=0;i<allClients.length;i++)_clientIdxCache[allClients[i].id]=allClients[i];
+  }
+  return _clientIdxCache[id]||null;
 }
 function gsRun(){
   var q=(document.getElementById('gs-input').value||'').trim().toLowerCase();
@@ -939,8 +960,9 @@ function gsMove(d){
   if(_gsIdx>=_gsItems.length)_gsIdx=0;
   gsHighlight();
 }
-function gsOpen(i){
-  var it=_gsItems[i];if(!it)return;
+function gsOpen(i){gsOpenItem(_gsItems[i])}
+function gsOpenItem(it){
+  if(!it)return;
   if(it.type==='client'){closeGlobalSearch();openClient360(it.id);}
   else if(it.type==='contact'){
     closeGlobalSearch();
@@ -948,6 +970,11 @@ function gsOpen(i){
     else showToast('该联系人未关联客户','error');
   }
   else if(it.type==='order'){closeGlobalSearch();switchTab('orders');setTimeout(function(){openOrderForm(it.id)},80);}
+  else if(it.type==='lead'){
+    closeGlobalSearch();
+    showLeads();
+    setTimeout(function(){try{openLeadForm(it.id)}catch(e){showToast('打开线索失败','error')}},120);
+  }
   else if(it.type==='project'){
     closeGlobalSearch();switchTab('projects');
     var tries=0;
@@ -973,8 +1000,76 @@ document.addEventListener('keydown',function(e){
   else if(key==='Enter'){e.preventDefault();if(_gsIdx>=0)gsOpen(_gsIdx)}
 });
 
+// ============================================================
+// 客户页搜索范围：客户 / 全库
+//   客户 = 只筛下面的客户卡片（原行为，默认）
+//   全库 = 关键词一搜，把客户 / 联系人 / 项目 / 订单 / 线索里所有相关的整页列出来
+// ============================================================
+var searchScope='client';
+var _casItems=[];
+function onSearchScopeChange(){
+  var el=document.getElementById('search-scope');
+  searchScope=(el&&el.value)==='all'?'all':'client';
+  var inp=document.getElementById('search-input');
+  if(inp)inp.placeholder=searchScope==='all'?'搜索客户 / 联系人 / 项目 / 订单 / 线索…':'搜索客户...';
+  clientPage=1;
+  _debouncedRenderList();
+}
+function _setScopeHidden(id,hide){
+  var n=document.getElementById(id);if(!n)return;
+  if(hide)n.classList.add('hidden');else n.classList.remove('hidden');
+}
+function _applySearchScope(q){
+  var box=document.getElementById('client-allsearch');
+  if(!box)return false;
+  if(searchScope!=='all'||!q){
+    if(!box.classList.contains('hidden')){
+      box.classList.add('hidden');box.innerHTML='';
+      _setScopeHidden('client-grid',false);
+      _setScopeHidden('stats-bar',false);
+    }
+    return false;
+  }
+  _setScopeHidden('client-grid',true);
+  _setScopeHidden('stats-bar',true);
+  _setScopeHidden('client-pager',true);
+  _setScopeHidden('empty-state',true);
+  box.classList.remove('hidden');
+  renderAllSearch(q);
+  return true;
+}
+function renderAllSearch(q){
+  var box=document.getElementById('client-allsearch');
+  _casItems=gsCollect(q,400);
+  if(!_casItems.length){
+    box.innerHTML='<div class="cas-empty">未找到与「'+escHtml(q)+'」相关的内容<br>'
+      +'<span style="font-size:12px;color:var(--text3)">客户名称、联系人姓名/电话、项目名、订单号、线索都能搜</span></div>';
+    return;
+  }
+  var cnt={},order=[],i;
+  for(i=0;i<_casItems.length;i++){var it=_casItems[i];if(!cnt[it.group]){cnt[it.group]=0;order.push(it.group)}cnt[it.group]++}
+  var chips='';
+  for(i=0;i<order.length;i++)chips+='<span class="cas-chip">'+order[i]+' '+cnt[order[i]]+'</span>';
+  var html='<div class="cas-head"><b>'+_casItems.length+'</b> 条与「'+escHtml(q)+'」相关'+chips+'</div><div class="cas-list">';
+  var last='';
+  for(i=0;i<_casItems.length;i++){
+    var x=_casItems[i];
+    if(x.group!==last){html+='<div class="cas-group">'+x.group+' · '+cnt[x.group]+' 条</div>';last=x.group}
+    html+='<div class="cas-item" onclick="casOpen('+i+')">'
+      +'<span class="cas-icon">'+x.icon+'</span>'
+      +'<span class="cas-main"><span class="cas-title">'+escHtml(x.title)+'</span>'
+      +(x.sub?'<span class="cas-sub">'+escHtml(x.sub)+'</span>':'')+'</span>'
+      +'<span class="cas-go">打开 ›</span></div>';
+  }
+  html+='</div>';
+  box.innerHTML=html;
+}
+function casOpen(i){gsOpenItem(_casItems[i])}
+
 function renderList(){
   var q=(document.getElementById('search-input').value||'').trim().toLowerCase();
+  // 全库搜索模式：搜索框里选了「全库」且有关键词 → 用整页结果列表替换客户卡片
+  if(_applySearchScope(q)) return;
   var list=allClients;
   // 联系人冲突统计一次算全量：筛选、卡片徽标、下拉计数共用（口径见 clientConflictStats）
   var _cstMap={},_cstCnt={any:0,conflict:0,fill:0,office:0};

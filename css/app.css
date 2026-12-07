@@ -75,6 +75,25 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;box
 .toolbar .search-wrap{flex:2;position:relative}
 .toolbar .search-wrap input{width:100%;padding:10px 12px 10px 36px;border:1px solid var(--border);border-radius:var(--radius);font-size:14px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%239CA3AF' viewBox='0 0 16 16'%3E%3Cpath d='M11.74 10.34a6.5 6.5 0 1 0-1.4 1.4l3.85 3.86a1 1 0 0 0 1.42-1.42l-3.85-3.85zM6.5 10.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10z'/%3E%3C/svg%3E") 12px center no-repeat;outline:none;box-shadow:var(--shadow-sm)}
 .toolbar .search-wrap input:hover{border-color:var(--text3)}
+/* 搜索范围切换（客户 / 全库）：搜索框右侧的小下拉 */
+.toolbar .search-wrap.with-scope input{padding-right:80px}
+.toolbar .search-scope{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:auto;height:26px;padding:0 16px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='%2394A3B8'%3E%3Cpath d='M5 7L1 3h8z'/%3E%3C/svg%3E") right 4px center no-repeat;color:var(--text2);font-size:12px;line-height:1.2;cursor:pointer;outline:none}
+.toolbar .search-scope:hover{border-color:var(--primary);color:var(--primary)}
+/* 全库搜索结果：客户页整页列表 */
+#client-allsearch{padding:0 16px 80px}
+.cas-head{padding:10px 2px 8px;font-size:13px;color:var(--text2);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cas-head b{color:var(--text);font-size:15px}
+.cas-chip{background:var(--primary-light);color:var(--primary);border-radius:20px;padding:1px 9px;font-size:11px;font-weight:600}
+.cas-list{background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.cas-group{padding:9px 14px 4px;font-size:11px;font-weight:700;color:var(--text3);letter-spacing:.6px;background:var(--bg2)}
+.cas-item{display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;border-top:1px solid var(--border)}
+.cas-item:hover{background:var(--primary-light)}
+.cas-icon{width:26px;height:26px;flex:0 0 26px;border-radius:8px;background:var(--bg2);display:flex;align-items:center;justify-content:center;font-size:14px}
+.cas-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.cas-title{font-size:14px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cas-sub{font-size:12px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cas-go{font-size:12px;color:var(--primary);opacity:.7;white-space:nowrap}
+.cas-empty{padding:48px 16px;text-align:center;color:var(--text3);font-size:14px;line-height:1.9}
 
 /* ── Stats Bar ── */
 .stats-bar{display:flex;gap:10px;padding:10px 16px 6px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}

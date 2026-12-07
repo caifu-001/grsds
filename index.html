@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👔</text></svg>">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-<link rel="stylesheet" href="css/app.css?v=b77e98dd">
+<link rel="stylesheet" href="css/app.css?v=700c91cc">
 
 <!-- 百度地图改为按需加载（见 js/app_v2.js 的 ensureBaiduMap），避免首屏同步阻塞 -->
 </head>
@@ -157,13 +157,14 @@
    <select id="filter-select" onchange="onFilterChange()"><option value="all">全部类型</option></select>
    <select id="province-select" onchange="onProvinceChange()" title="按客户归属地区筛选"><option value="all">全部地区</option></select>
    <select id="conflict-filter" onchange="onConflictFilterChange()" title="按联系人冲突筛选：同号不同名 / 号码占位待补真名 / 已标单位办公电话"><option value="all">冲突：全部</option><option value="any">⚠️ 有冲突</option><option value="conflict">🔴 同号不同名</option><option value="fill">🟡 占位待补名</option><option value="office">📞 已标办公电话</option></select>
-   <div class="search-wrap"><input id="search-input" placeholder="搜索客户..." oninput="clientSearchInput()"></div>
+   <div class="search-wrap with-scope"><input id="search-input" placeholder="搜索客户..." oninput="clientSearchInput()"><select id="search-scope" class="search-scope" onchange="onSearchScopeChange()" title="搜索范围：客户=只筛客户卡片；全库=把客户 / 联系人 / 项目 / 订单 / 线索里所有相关的一起列出来"><option value="client">客户</option><option value="all">全库</option></select></div>
    <button class="bulk-toggle-btn" id="client-bulk-classify" onclick="bulkOpenClassify()" title="批量归类：按当前筛选结果或名称关键词批量改客户属性">🏷<span class="bulk-btn-txt"> 归类</span></button>
    <button class="bulk-toggle-btn" id="client-map-btn" onclick="clientMapOpen()" title="客户地域分布地图：省级 / 地市 / 区县，点区域可下钻">🗺<span class="bulk-btn-txt"> 地图</span></button>
    <button class="bulk-toggle-btn" id="client-bulk-toggle" onclick="toggleBulkMode()" title="多选模式">☑ 多选</button>
   </div>
   <div class="bulk-selbar hidden" id="client-selbar"></div>
   <div class="stats-bar" id="stats-bar"></div>
+  <div id="client-allsearch" class="hidden"></div>
   <div class="client-grid" id="client-grid"></div>
   <div id="client-pager" class="pager hidden"></div>
   <div class="empty hidden" id="empty-state"><div class="empty-icon">📭</div>暂无客户数据<br><span style="font-size:12px;color:var(--text3)">点击右下角 ＋ 开始添加</span></div>
@@ -2264,11 +2265,11 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 </script>
 <!-- grsds · 模块化加载（传统脚本，按序执行、共享同一全局作用域，onclick 内联调用照常可用） -->
 <!-- 由原 js/app_v2.js 机械拆分而来，共 18 个模块，顺序不可调整 -->
-<script src="js/modules/01-core.js?v=de533900"></script>
-<script src="js/modules/02-auth.js?v=b77e98dd"></script>
+<script src="js/modules/01-core.js?v=7796b21a"></script>
+<script src="js/modules/02-auth.js?v=6f36e1cc"></script>
 <script src="js/modules/03-settings.js?v=409fb192"></script>
 <script src="js/modules/04-client-list.js?v=e263dae3"></script>
-<script src="js/modules/05-client-detail.js?v=b77e98dd"></script>
+<script src="js/modules/05-client-detail.js?v=2494dd99"></script>
 <script src="js/modules/06-client-tools.js?v=2a7197c4"></script>
 <script src="js/modules/07-orders.js?v=ce277923"></script>
 <script src="js/modules/08-admin.js?v=c0949730"></script>
@@ -2276,10 +2277,10 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 <script src="js/modules/10-charts.js?v=5122efef"></script>
 <script src="js/modules/11-inventory.js?v=def5b4e8"></script>
 <script src="js/modules/12-performance.js?v=3427176b"></script>
-<script src="js/modules/13-crm360.js?v=1e65cfff"></script>
+<script src="js/modules/13-crm360.js?v=b7f5ff3d"></script>
 <script src="js/modules/14-hr-config.js?v=294fb896"></script>
 <script src="js/modules/15-workflow.js?v=75fef4a1"></script>
-<script src="js/modules/16-projects.js?v=fe936566"></script>
+<script src="js/modules/16-projects.js?v=bf5de669"></script>
 <script src="js/modules/17-workbench.js?v=8cb8df46"></script>
 <script src="js/modules/18-templates.js?v=efe0ac1f"></script>
 <script src="js/modules/19-renewal.js?v=12b4cbe1"></script>
