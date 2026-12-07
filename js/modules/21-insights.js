@@ -372,7 +372,8 @@ function insightsCompute(leads) {
   for (var rn = 0; rn < clients.length; rn++) {
     var rcn = String(clients[rn].name || '').trim();
     if (!rcn) continue;
-    var isInt = insParse(clients[rn].type).join(',').indexOf('集成商') >= 0;
+    var rtyp = (typeof parseTypes === 'function') ? parseTypes(clients[rn].type) : insParse(clients[rn].type);
+    var isInt = rtyp.join(',').indexOf('集成商') >= 0;
     if (!relNameId[rcn] || isInt) relNameId[rcn] = { id: clients[rn].id, int: isInt };
   }
   function relPick(map, k, seed) { if (!map[k]) map[k] = seed; return map[k]; }
