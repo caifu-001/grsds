@@ -2816,6 +2816,36 @@ body.dk .tn-brief{background:rgba(255,255,255,.05);color:#A9BCDD}
 .ins-goal input::placeholder{color:var(--text3)}
 .ins-goal-hint{font-size:11px;color:var(--text3);flex:1 1 100%}
 
+/* 数据分析 19：甲方 × 集成商 中标关系 */
+.ins-rel-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.ins-rel-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.ins-rel-tab{font-size:11px;font-weight:700;color:var(--text2);background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:var(--radius-full);padding:6px 13px;cursor:pointer;transition:all .15s}
+.ins-rel-tab:hover{color:var(--primary);border-color:var(--primary)}
+.ins-rel-tab.active{color:var(--text-inverse);background:var(--primary);border-color:var(--primary)}
+.ins-rel-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ins-rel-filter input{width:210px;max-width:100%;background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:var(--radius);padding:7px 11px;color:var(--text);font-size:12px;outline:none}
+.ins-rel-filter input::placeholder{color:var(--text3)}
+.ins-rel-filter input:focus{border-color:var(--primary)}
+.ins-rel-filter select{background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:var(--radius);padding:7px 9px;color:var(--text2);font-size:12px;cursor:pointer;outline:none}
+.ins-rel-link{color:var(--primary);text-decoration:none;font-weight:700}
+.ins-rel-link:hover{color:var(--primary-hover);text-decoration:underline}
+.ins-rel-nm{color:var(--text);font-weight:600}
+.ins-rel-kid{min-width:112px}
+.ins-rel-sub{font-size:10px;color:var(--text3);font-weight:400;margin-left:4px;white-space:nowrap}
+.ins-rel-bar{height:4px;border-radius:99px;background:rgba(255,255,255,.07);margin-top:4px;overflow:hidden;max-width:150px}
+.ins-rel-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#38BDF8,#A78BFA)}
+.ins-rel-dim{color:var(--text3)}
+.ins-rel-more{display:flex;align-items:center;gap:10px;margin-top:10px}
+.ins-rel-empty{text-align:center;color:var(--text3);font-size:12px;padding:26px 10px}
+.ins-rel-heat{overflow:auto;border:1px solid var(--border);border-radius:var(--radius)}
+.ins-rel-heat table{border-collapse:collapse;width:100%;font-size:10.5px;min-width:640px}
+.ins-rel-heat th{font-weight:700;color:var(--text3);padding:6px 7px;border-bottom:1px solid var(--border);border-right:1px solid rgba(120,170,255,.08);white-space:nowrap;text-align:center;background:rgba(255,255,255,.02)}
+.ins-rel-heat th.corner{text-align:left;position:sticky;left:0;z-index:2;background:#0A1220}
+.ins-rel-heat tbody th{text-align:left;color:var(--text2);font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis;position:sticky;left:0;z-index:1;background:#0A1220}
+.ins-rel-heat td{width:58px;text-align:center;padding:7px 4px;border-bottom:1px solid rgba(120,170,255,.07);border-right:1px solid rgba(120,170,255,.07);color:var(--text3);font-variant-numeric:tabular-nums;cursor:default}
+.ins-rel-heat td.zero{background:rgba(255,255,255,.012)}
+.ins-rel-heat tr:hover td{outline:1px solid rgba(56,189,248,.28)}
+
 /* ── 客户地域分布地图（22-client-map.js）─────────────────────────────────
    全屏面板：左侧地图 + 右侧排行。颜色只用 CSS 变量，深色皮肤自动跟随；
    地图内部（canvas）取不到变量，由 22 · mapTheme() 按 body.dk 给两套色。 */

@@ -364,6 +364,97 @@ function insightsCompute(leads) {
     withBidAmount: withAmt
   };
 
+  // ── 19 甲方 × 集成商 中标关系（双向）──
+  // 数据源：clients.projects 里的中标记录（中标回填写这里，projects 表几乎是空的）。
+  // 一个项目多个中标单位时：项目数各单位各记 1，金额按单位数平分，避免总额重复计算。
+  // 名称统一 trim；bidder_company 与 bidder_companies[] 往往是同一条，去重后再计数。
+  var relNameId = {};
+  for (var rn = 0; rn < clients.length; rn++) {
+    var rcn = String(clients[rn].name || '').trim();
+    if (!rcn) continue;
+    var isInt = insParse(clients[rn].type).join(',').indexOf('集成商') >= 0;
+    if (!relNameId[rcn] || isInt) relNameId[rcn] = { id: clients[rn].id, int: isInt };
+  }
+  function relPick(map, k, seed) { if (!map[k]) map[k] = seed; return map[k]; }
+  var relRawB = {}, relRawI = {}, relRawP = {}, relProjN = 0, relAmtSum = 0;
+  for (var rci2 = 0; rci2 < clients.length; rci2++) {
+    var rcc = clients[rci2], rcp = insParse(rcc.projects);
+    var rcb = String(rcc.name || '').trim() || '(未命名客户)';
+    for (var rpi2 = 0; rpi2 < rcp.length; rpi2++) {
+      var rpp = rcp[rpi2] || {}, rnames = [];
+      if (rpp.bidder_company) rnames.push(String(rpp.bidder_company).trim());
+      if (rpp.bidder_name) rnames.push(String(rpp.bidder_name).trim());
+      if (Array.isArray(rpp.bidder_companies)) {
+        for (var rbc2 = 0; rbc2 < rpp.bidder_companies.length; rbc2++) {
+          var rbcx = rpp.bidder_companies[rbc2];
+          var rbcxn = typeof rbcx === 'string' ? rbcx : (rbcx && (rbcx.name || rbcx.company));
+          if (rbcxn) rnames.push(String(rbcxn).trim());
+        }
+      }
+      var rseen = {}, rclean = [];
+      for (var rnj = 0; rnj < rnames.length; rnj++) {
+        if (rnames[rnj] && !rseen[rnames[rnj]]) { rseen[rnames[rnj]] = 1; rclean.push(rnames[rnj]); }
+      }
+      if (!rclean.length) continue;
+      relProjN++;
+      var ramt = (typeof ordProjBidAmount === 'function') ? insNum(ordProjBidAmount(rpp)) : insNum(rpp.bid_amount);
+      if (ramt > 0) relAmtSum += ramt;
+      var rdate = String(rpp.bidding_date || '').slice(0, 10);
+      var rshare = ramt > 0 ? ramt / rclean.length : 0;
+      var RB = relPick(relRawB, rcb, { name: rcb, id: rcc.id, n: 0, amt: 0, last: '', kids: {} });
+      RB.n++; if (ramt > 0) RB.amt += ramt; if (rdate > RB.last) RB.last = rdate;
+      for (var rnk = 0; rnk < rclean.length; rnk++) {
+        var rint = rclean[rnk];
+        var RI = relPick(relRawI, rint, { name: rint, n: 0, amt: 0, last: '', kids: {} });
+        RI.n++; RI.amt += rshare; if (rdate > RI.last) RI.last = rdate;
+        var rkb = relPick(RB.kids, rint, { name: rint, n: 0, amt: 0 });
+        rkb.n++; rkb.amt += rshare;
+        var rki = relPick(RI.kids, rcb, { name: rcb, id: rcc.id, n: 0, amt: 0 });
+        rki.n++; rki.amt += rshare;
+        var RP = relPick(relRawP, rcb + '\u0001' + rint, { b: rcb, bId: rcc.id, i: rint, iId: (relNameId[rint] ? relNameId[rint].id : ''), n: 0, amt: 0, last: '' });
+        RP.n++; RP.amt += rshare; if (rdate > RP.last) RP.last = rdate;
+      }
+    }
+  }
+  function relFlatten(map) {
+    var arr = [];
+    for (var k in map) {
+      var v = map[k], kids = [];
+      for (var kk in v.kids) {
+        var kid = v.kids[kk];
+        if (!kid.id && relNameId[kid.name]) kid.id = relNameId[kid.name].id;   // 集成商有档案就能点开
+        kids.push(kid);
+      }
+      kids.sort(function (x, y) { return y.n - x.n || y.amt - x.amt || String(x.name).localeCompare(String(y.name)); });
+      v.list = kids; v.kidCount = kids.length;
+      arr.push(v);
+    }
+    arr.sort(function (x, y) { return y.n - x.n || y.amt - x.amt || String(x.name).localeCompare(String(y.name)); });
+    return arr;
+  }
+  var relBuyers = relFlatten(relRawB), relBidders = relFlatten(relRawI), relPairs = [];
+  for (var rbk = 0; rbk < relBidders.length; rbk++) {
+    var rbid = relNameId[relBidders[rbk].name];
+    relBidders[rbk].id = rbid ? rbid.id : '';
+  }
+  for (var rpk in relRawP) relPairs.push(relRawP[rpk]);
+  relPairs.sort(function (x, y) { return y.n - x.n || y.amt - x.amt || String(x.b).localeCompare(String(y.b)); });
+  var relSingle = 0, relTop1 = 0;
+  for (var rs = 0; rs < relBuyers.length; rs++) {
+    if (relBuyers[rs].kidCount === 1) relSingle++;
+    if (relBuyers[rs].list.length && relBuyers[rs].n && relBuyers[rs].list[0].n === relBuyers[rs].n) relTop1++;
+  }
+  var relDeep = 0;
+  for (var rd = 0; rd < relPairs.length; rd++) if (relPairs[rd].n >= 3) relDeep++;
+  out.rel = {
+    projN: relProjN, amtSum: relAmtSum,
+    buyers: relBuyers, bidders: relBidders, pairs: relPairs,
+    buyerCount: relBuyers.length, bidderCount: relBidders.length, pairCount: relPairs.length,
+    single: relSingle, soloShare: insPct(relSingle, relBuyers.length),
+    top1: relTop1, deep: relDeep,
+    avgVendors: relBuyers.length ? Math.round(relPairs.length / relBuyers.length * 10) / 10 : 0
+  };
+
   // ── 14 数据资产健康 ──
   var nameMap = {};
   for (var nm = 0; nm < clients.length; nm++) {
@@ -659,7 +750,7 @@ function insKpi(label, value, cap, cls) {
 }
 
 // 章节导航：14 个模块一键跳转，长页面不用一路滚
-var INS_NAV = ['核心结论', '五层增长', '销售漏斗', '客户分层', '数据质量', '标讯市场', '大厂对标', '客户增长', '价值矩阵', '复购健康', '销售深度', '线索运营', '竞争分析', '数据资产', '线索评分', '客户健康', '销售预测', '跟进SOP'];
+var INS_NAV = ['核心结论', '五层增长', '销售漏斗', '客户分层', '数据质量', '标讯市场', '大厂对标', '客户增长', '价值矩阵', '复购健康', '销售深度', '线索运营', '竞争分析', '数据资产', '线索评分', '客户健康', '销售预测', '跟进SOP', '甲乙关系'];
 function insGo(id) { var e = document.getElementById(id); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 function insNav() {
   var s = '<div class="ins-nav">';
@@ -679,8 +770,121 @@ function insMatrix(cells, amtHi) {
   return s + '</div><div class="ins-note">高值 = 项目中标金额 ≥ ¥' + insMoney(amtHi) + '（前 30% 分位）；高频 = 项目数 ≥ 3。四象限合计＝有项目的客户数。</div>';
 }
 
-var INS_GAPS = [
-  ['活动捕获（跟进记录自动留痕）', '0 条跟进记录', '加「跟进记录」字段并强制必填', 'P0'],
+// ── 19 甲方 × 集成商：三视图（按甲方 / 按集成商 / 合作明细）──
+// 视图状态放模块级，切 tab / 搜索 / 排序只重绘 #ins-rel-body，不重建整页（输入框不会失焦）
+var _insRel = { mode: 'buyer', q: '', sort: 'n', limit: 25 };
+var _insRelData = null;   // 渲染时留一份引用，切 tab / 搜索只重算表格，不依赖 _insData 是否还在
+
+function insRelLink(name, id) {
+  if (!id) return '<span class="ins-rel-nm">' + insEsc(name) + '</span>';
+  return '<a href="javascript:void(0)" class="ins-rel-link" onclick="openClient360(\'' + id + '\')">' + insEsc(name) + '</a>';
+}
+function insRelKid(k, total) {
+  if (!k) return '<span class="ins-rel-dim">—</span>';
+  var p = total > 0 ? Math.round(k.n * 100 / total) : 0;
+  return '<div class="ins-rel-kid">' + insRelLink(k.name, k.id) +
+    '<span class="ins-rel-sub">' + k.n + ' 次 · ' + p + '%</span>' +
+    '<div class="ins-rel-bar"><i style="width:' + Math.max(4, p) + '%"></i></div></div>';
+}
+function insRelCells(list, total) {
+  var out = [];
+  for (var i = 1; i < Math.min(list.length, 3); i++) {
+    out.push(insRelLink(list[i].name, list[i].id) + ' <span class="ins-rel-sub">' + list[i].n + ' 次</span>');
+  }
+  return out.length ? out.join('<br>') : '<span class="ins-rel-dim">—</span>';
+}
+function insRelRows(RL) {
+  var mode = _insRel.mode, q = _insRel.q;
+  var src = mode === 'pair' ? RL.pairs : (mode === 'bidder' ? RL.bidders : RL.buyers);
+  var rows = [], i, x, hay;
+  for (i = 0; i < src.length; i++) {
+    x = src[i];
+    if (q) {
+      hay = mode === 'pair' ? (x.b + ' ' + x.i) : x.name;
+      if (mode !== 'pair') for (var k = 0; k < Math.min(x.list.length, 8); k++) hay += ' ' + x.list[k].name;
+      if (hay.toLowerCase().indexOf(q) < 0) continue;
+    }
+    rows.push(x);
+  }
+  if (_insRel.sort === 'amt') rows.sort(function (a, b) { return b.amt - a.amt || b.n - a.n; });
+  else if (_insRel.sort === 'cov' && mode !== 'pair') rows.sort(function (a, b) { return b.kidCount - a.kidCount || b.n - a.n; });
+  else rows.sort(function (a, b) { return b.n - a.n || b.amt - a.amt; });
+  return rows;
+}
+function insRelTable(RL) {
+  var mode = _insRel.mode;
+  var rows = insRelRows(RL), total = rows.length, lim = Math.min(rows.length, _insRel.limit);
+  var head, body = [];
+  if (mode === 'pair') {
+    head = ['甲方客户', '中标集成商', '共同中标项目', '分摊金额', '最近中标'];
+    for (var i = 0; i < lim; i++) {
+      var p = rows[i];
+      body.push([insRelLink(p.b, p.bId), insRelLink(p.i, p.iId), insComma(p.n) + ' 次', p.amt > 0 ? '¥' + insMoney(p.amt) : '—', insEsc(p.last || '—')]);
+    }
+  } else if (mode === 'bidder') {
+    head = ['中标集成商', '中标项目', '覆盖甲方', '中标金额', '主力甲方（次数 / 占比）', '第 2、3 家', '最近中标'];
+    for (var j = 0; j < lim; j++) {
+      var b = rows[j];
+      body.push([insRelLink(b.name, b.id), insComma(b.n) + ' 次', insComma(b.kidCount) + ' 家', b.amt > 0 ? '¥' + insMoney(b.amt) : '—', insRelKid(b.list[0], b.n), insRelCells(b.list, b.n), insEsc(b.last || '—')]);
+    }
+  } else {
+    head = ['甲方客户', '中标项目', '中标集成商数', '中标金额', '主力集成商（次数 / 占比）', '第 2、3 家', '最近中标'];
+    for (var k2 = 0; k2 < lim; k2++) {
+      var y = rows[k2];
+      body.push([insRelLink(y.name, y.id), insComma(y.n) + ' 次', insComma(y.kidCount) + ' 家', y.amt > 0 ? '¥' + insMoney(y.amt) : '—', insRelKid(y.list[0], y.n), insRelCells(y.list, y.n), insEsc(y.last || '—')]);
+    }
+  }
+  var s = insTable(head, body);
+  if (!total) s = '<div class="ins-rel-empty">没有匹配的记录，换个关键词试试。</div>';
+  else if (total > lim) s += '<div class="ins-rel-more"><button class="btn btn-sm" onclick="insRelMore()">再显示 ' + Math.min(25, total - lim) + ' 条</button><span class="ins-rel-sub">已显示 ' + lim + ' / ' + total + ' 条</span></div>';
+  else s += '<div class="ins-rel-more"><span class="ins-rel-sub">共 ' + total + ' 条</span></div>';
+  return s;
+}
+function insRelHeat(RL) {
+  var bs = RL.buyers.slice(0, 12), is = RL.bidders.slice(0, 10);
+  if (!bs.length || !is.length) return '<div class="ins-rel-empty">暂无中标记录。</div>';
+  var idx = {}, i, j, p, max = 1;
+  for (i = 0; i < RL.pairs.length; i++) { p = RL.pairs[i]; idx[p.b + '\u0001' + p.i] = p.n; }
+  for (i = 0; i < bs.length; i++) for (j = 0; j < is.length; j++) {
+    var n0 = idx[bs[i].name + '\u0001' + is[j].name] || 0;
+    if (n0 > max) max = n0;
+  }
+  function short(s0) { s0 = String(s0 || ''); return s0.length > 9 ? s0.slice(0, 9) + '…' : s0; }
+  var s = '<div class="ins-rel-heat"><table><thead><tr><th class="corner">甲方 ＼ 集成商</th>';
+  for (j = 0; j < is.length; j++) s += '<th title="' + insEsc(is[j].name) + '">' + insEsc(short(is[j].name)) + '</th>';
+  s += '</tr></thead><tbody>';
+  for (i = 0; i < bs.length; i++) {
+    s += '<tr><th title="' + insEsc(bs[i].name) + '">' + insEsc(short(bs[i].name)) + '</th>';
+    for (j = 0; j < is.length; j++) {
+      var v = idx[bs[i].name + '\u0001' + is[j].name] || 0;
+      var a = v ? (0.12 + 0.62 * (v / max)) : 0;
+      s += '<td' + (v ? ' style="background:rgba(56,189,248,' + a.toFixed(2) + ');color:#E6EEFF;font-weight:700"' : ' class="zero"') +
+        ' title="' + insEsc(bs[i].name) + ' × ' + insEsc(is[j].name) + '：' + v + ' 次">' + (v || '') + '</td>';
+    }
+    s += '</tr>';
+  }
+  return s + '</tbody></table></div>';
+}
+function insRelPaint() {
+  var el = document.getElementById('ins-rel-body');
+  var RL = _insRelData || (_insData && _insData.rel);
+  if (!el || !RL) return;
+  el.innerHTML = insRelTable(RL);
+}
+function insRelSyncTabs() {
+  var box = document.getElementById('ins-rel-tabs');
+  if (!box) return;
+  var bs = box.querySelectorAll('.ins-rel-tab');
+  for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('active', bs[i].getAttribute('data-m') === _insRel.mode);
+  var inp = document.getElementById('ins-rel-q'); if (inp && _insRel.q) inp.value = _insRel.q;
+  var sel = document.getElementById('ins-rel-sort'); if (sel) sel.value = _insRel.sort;
+}
+function insRelSet(mode) { _insRel.mode = mode; _insRel.limit = 25; insRelSyncTabs(); insRelPaint(); }
+function insRelSearch(v) { _insRel.q = String(v || '').trim().toLowerCase(); _insRel.limit = 25; insRelPaint(); }
+function insRelSortOn(v) { _insRel.sort = v || 'n'; _insRel.limit = 25; insRelPaint(); }
+function insRelMore() { _insRel.limit += 25; insRelPaint(); }
+
+var INS_GAPS = [  ['活动捕获（跟进记录自动留痕）', '0 条跟进记录', '加「跟进记录」字段并强制必填', 'P0'],
   ['客户联系人与可触达信息', '电话/联系人 0%', '从线索表回填客户电话，设必填校验', 'P0'],
   ['阶段标准化与阶段转化率', '阶段叫法混乱', '统一阶段枚举并记录进出时间', 'P0'],
   ['输单原因 Lost Reason', '关闭单无原因', '赢单/输单时必填原因', 'P1'],
@@ -930,7 +1134,25 @@ function insightsRender(d) {
     return [insEsc(x.name), insEsc(x.tier), insEsc(x.lastYear), insEsc(x.due), '<span class="ins-tag ' + cls + '">' + insComma(x.daysOver) + ' 天</span>', '¥' + insMoney(x.amount)];
   })) + '</div></div>';
 
+  // 19 甲方 × 集成商 中标关系（双向）
+  var RL = d.rel;
+  _insRelData = RL;
+  s += '<div class="ins-sec" id="ins-sec-19"><h3>19 · 甲方 × 集成商：谁在谁家拿单最多</h3><div class="ins-lead">数据源是各客户档案里的中标记录（clients.projects），共 ' + insComma(RL.projN) + ' 条带中标单位的项目、' + insComma(RL.pairCount) + ' 组「甲方 × 集成商」合作关系。可正查「这个甲方总给谁」，也可反查「这家集成商在哪些甲方拿单最多」。</div><div class="ins-grid ins-g4">';
+  s += insKpi('有中标记录的甲方', insComma(RL.buyerCount) + ' 家', '平均每家 ' + RL.avgVendors + ' 家集成商中标', 'c-pri');
+  s += insKpi('中标集成商', insComma(RL.bidderCount) + ' 家', '含本地集成商与中标的外地厂商', 'c-amb');
+  s += insKpi('单一来源甲方', insComma(RL.single) + ' 家', '占 ' + RL.soloShare + '%，只有一家集成商拿过单', 'c-grn');
+  s += insKpi('深度合作对', insComma(RL.deep) + ' 组', '同一对甲乙合作 ≥3 次', 'c-pri');
+  s += '</div>';
+  s += '<div class="ins-card" style="margin-top:12px"><div class="ins-rel-tools"><div class="ins-rel-tabs" id="ins-rel-tabs">'
+    + '<button class="ins-rel-tab" data-m="buyer" onclick="insRelSet(\'buyer\')">按甲方看（谁给谁拿单）</button>'
+    + '<button class="ins-rel-tab" data-m="bidder" onclick="insRelSet(\'bidder\')">按集成商看（谁在哪家多）</button>'
+    + '<button class="ins-rel-tab" data-m="pair" onclick="insRelSet(\'pair\')">合作关系明细</button>'
+    + '</div><div class="ins-rel-filter"><input id="ins-rel-q" placeholder="搜甲方 / 集成商…" oninput="insRelSearch(this.value)"><select id="ins-rel-sort" onchange="insRelSortOn(this.value)"><option value="n">按次数排序</option><option value="amt">按金额排序</option><option value="cov">按覆盖数排序</option></select></div></div>';
+  s += '<div id="ins-rel-body">' + insRelTable(RL) + '</div></div>';
+  s += '<div class="ins-card" style="margin-top:12px"><h4>中标关系热力图（Top 12 甲方 × Top 10 集成商）</h4>' + insRelHeat(RL) + '<div class="ins-note">色块越深表示该集成商在该甲方中标次数越多，空白表示库里暂无共同中标记录。同一项目多个中标单位时，项目数各单位各计 1 次，金额按单位数平分。</div></div></div>';
+
   box.innerHTML = s;
+  insRelSyncTabs();
 }
 
 // 销售目标：仅存本机浏览器，不写数据库（sales_targets 表真实库为空）
