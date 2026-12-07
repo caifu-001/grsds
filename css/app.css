@@ -1152,6 +1152,21 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;box
   72%{box-shadow:0 0 0 6px var(--primary-glow);outline:3px solid var(--primary);outline-offset:2px}
   100%{box-shadow:0 0 0 0 rgba(99,102,241,0);outline:3px solid transparent;outline-offset:2px}
 }
+/* 定位命中后卡顶那行「你点的这条标讯」：一张卡可能聚合了多个合同（框架协议类），
+   卡上主中标单位未必是被搜的那家，这行负责说明清楚 */
+.c360-hit{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin:2px 0 8px;
+  padding:6px 9px;border-radius:8px;background:var(--primary-glow);
+  border-left:3px solid var(--primary);font-size:12px;line-height:1.6}
+.c360-hit-tag{color:var(--primary);font-weight:600;flex-shrink:0}
+/* 用 break-word 而不是 break-all：break-all 会把 2026-11-30 断成 "2 / 026-11-30" */
+.c360-hit-txt{color:var(--text);word-break:break-word;overflow-wrap:break-word}
+.c360-hit-txt a{color:var(--primary);text-decoration:none}
+.c360-hit-txt a:hover{text-decoration:underline}
+.c360-hit-note{margin-top:4px;font-size:11px;line-height:1.6;color:var(--text2)}
+/* 标讯详情里「定位这条标讯」是主操作，别跟旁边的「关闭」长得一样 */
+#nd-client-btn{background:transparent !important;color:var(--primary) !important;
+  border:1px solid var(--primary) !important;font-weight:600}
+#nd-client-btn:hover{background:var(--primary-glow) !important}
 /* 联系人条目：底色与边框沿用 .c360-contact-item，这里只把折叠态的外边距压紧 */
 .c360-contact-item.c360-fold{background:var(--bg)}
 .c360-contact-item.c360-fold .c360-fold-head{font-weight:400}

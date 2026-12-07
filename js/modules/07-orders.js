@@ -2040,6 +2040,14 @@ function formatMoney(v){
   if(v>=10000)return (v/10000).toFixed(1)+'万';
   return v.toFixed(0);
 }
+/** 精确金额：合同/中标金额要能核对到个位，「4.8万」会把 47,980 和 48,200 抹成同一个数 */
+function fmtMoneyExact(v){
+  var n=parseFloat(v);
+  if(n==null||isNaN(n))return '';
+  var neg=n<0;n=Math.abs(n);
+  var s=n.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+  return (neg?'-¥':'¥')+s;
+}
 var fmtNum=formatMoney;
 
 // === Delete Order ===

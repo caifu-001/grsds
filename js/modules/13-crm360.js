@@ -34,40 +34,147 @@ async function openClient360(clientId){
 }
 
 // ============================================================
-// 从全库搜索「中标记录」直接跳到 360 里的那一条标讯
+// 从全库搜索「中标记录 / 招标项目」直接跳到 360 里的那一条标讯
 //   场景：搜「重庆光磊科技有限公司」→ 命中「重庆工贸职业技术学院」的一条中标记录 →
 //   点开不该只停在 360 顶部（项目一多就得自己翻），要自动展开、滚到、闪一下那一条。
-//   projIdx = clients.projects 数组下标（360 项目折叠卡的 data-fold 就是 pj:<cid>:<idx>）
-//   projTitle = 项目名，下标漂了（客户数据重载/项目被删）时按名字兜底
+//   ⛔ 框架协议类客户更极端：渝北区财政局 43 条标讯全叫「框架协议类网站采购」，
+//      客户 projects 又被按同名合并成 5 条 —— 只按项目名找必定指错，必须靠编号/公告 updateId 认。
+//   projIdx   = clients.projects 数组下标（360 项目折叠卡的 data-fold 就是 pj:<cid>:<idx>）
+//   projTitle = 项目名
+//   extra     = {no:招标/合同编号, url:公告链接, bidder:中标单位, amount:金额, date:日期}
 // ============================================================
-async function openClient360AtProject(clientId,projIdx,projTitle){
+async function openClient360AtProject(clientId,projIdx,projTitle,extra){
   await openClient360(clientId);
-  c360FocusProject(projIdx,projTitle);
+  var ok=c360FocusProject(projIdx,projTitle,extra);
+  if(!ok&&extra&&(extra.no||extra.bidder)){
+    showToast('客户档案里没有单独对应这条标讯的项目卡（同名项目已合并成一条），已打开客户概览');
+  }
+  return ok;
 }
-function c360FocusProject(projIdx,projTitle){
+/** 项目名归一：去空白与各种括号引号，只比对文字 */
+function c360NormTitle(s){
+  return String(s||'').replace(/[\s\u3000]/g,'').replace(/[（）()【】\[\]「」『』"'“”‘’·、,，。.：:；;]/g,'').toLowerCase();
+}
+/** 编号命中判定：必须站在边界上，否则 YBQ26A0121 会命中 YBQ26A01216、A01216 会命中 YBQ26A01216 */
+function c360NoHit(hay,no){
+  var s=String(no||'').toUpperCase().trim();
+  var text=String(hay||'').toUpperCase();
+  if(!s||!text)return false;
+  var i=text.indexOf(s);
+  while(i>=0){
+    var before=i>0?text.charAt(i-1):'';
+    var after=text.charAt(i+s.length);
+    if(!/[A-Z0-9]/.test(before)&&!/[A-Z0-9]/.test(after))return true;
+    i=text.indexOf(s,i+1);
+  }
+  return false;
+}
+/** 命中卡顶上那行「你点的这条标讯」：一张卡可能聚合了好几个合同，不说明用户会以为中标单位写错了 */
+function c360HitHtml(extra){
+  extra=extra||{};
+  var seg=[];
+  if(extra.bidder)seg.push('中标单位 '+h(extra.bidder));
+  if(extra.amount)seg.push('金额 '+fmtMoneyExact(extra.amount));
+  if(extra.no)seg.push('编号 '+h(extra.no));
+  if(extra.date)seg.push(h(String(extra.date).slice(0,10)));
+  var u=String(extra.url||'');
+  var link=/^https?:\/\//i.test(u)?' <a href="'+h(u)+'" target="_blank" rel="noopener">公告原文 ↗</a>':'';
+  return '<span class="c360-hit-tag">📍 你点的这条标讯</span><span class="c360-hit-txt">'+seg.join(' · ')+link+'</span>';
+}
+function c360FocusProject(projIdx,projTitle,extra){
+  extra=extra||{};
   var body=document.getElementById('c360-body');
   if(!body)return false;
   var boxes=body.querySelectorAll('.c360-fold[data-kind="pj"]');
   if(!boxes.length)return false;
-  var box=null,i;
-  // ① 先按项目名精确匹配（最稳，不受数组顺序变化影响）
-  var want=String(projTitle||'').replace(/\s+/g,'');
-  if(want){
-    for(i=0;i<boxes.length;i++){
-      var tEl=boxes[i].querySelector('.c360-fold-title');
-      var t=String(tEl?tEl.textContent:'').replace(/\s+/g,'');
-      if(t===want){box=boxes[i];break}
+  var c=(typeof allClients!=='undefined'&&allClients)?allClients.find(function(x){return x.id===c360ClientId}):null;
+  var projs=(c&&typeof client360ProjectsOf==='function')?client360ProjectsOf(c):[];
+  var target=-1,i;
+
+  // ① 招标/合同编号（最硬的判据：同名项目只有编号能区分）
+  if(extra.no){
+    var no=String(extra.no).trim();
+    var noBase=no.replace(/-\d+$/,'');     // YBQ26A01216-01 → YBQ26A01216
+    for(i=0;i<projs.length;i++){
+      var nt=String((projs[i]&&projs[i].notes)||'')+' '+String((projs[i]&&projs[i].project_no)||'')
+        +' '+String((projs[i]&&projs[i].bidder_no)||'');
+      if(c360NoHit(nt,no)||c360NoHit(nt,noBase)){target=i;break}
     }
   }
-  // ② 名字对不上（改名/带「（第二次）」等差异）→ 退回下标
-  if(!box){
-    var idx=parseInt(projIdx,10);
-    if(!isNaN(idx)&&idx>=0&&idx<boxes.length)box=boxes[idx];
+  // ② 公告 updateId（编号抓不到时兜底，同一页面多次采集编号可能为空）
+  if(target<0&&extra.url){
+    var uid=(String(extra.url).match(/updateId=(\d+)/i)||[])[1];
+    if(uid){
+      for(i=0;i<projs.length;i++){
+        var nt2=String((projs[i]&&projs[i].notes)||'');
+        if(nt2.indexOf(uid)>=0){target=i;break}
+      }
+    }
   }
-  if(!box)return false;
+  var want=c360NormTitle(projTitle);
+  // ③ 项目名 + 中标单位（同名多条时靠中标单位收窄）
+  if(target<0&&want&&extra.bidder){
+    var bd=c360NormTitle(extra.bidder);
+    for(i=0;i<projs.length;i++){
+      if(c360NormTitle(projs[i]&&projs[i].project_name)!==want)continue;
+      var names=(typeof projectBiddersOf==='function'?projectBiddersOf(projs[i]):[])||[];
+      var hitB=false;
+      for(var k=0;k<names.length;k++){if(c360NormTitle(names[k])===bd){hitB=true;break}}
+      if(!hitB&&c360NormTitle(projs[i]&&projs[i].notes).indexOf(bd)>=0)hitB=true;
+      if(hitB){target=i;break}
+    }
+  }
+  // ④ 项目名严格相等
+  if(target<0&&want){
+    for(i=0;i<projs.length;i++){
+      if(c360NormTitle(projs[i]&&projs[i].project_name)===want){target=i;break}
+    }
+  }
+  // ⑤ 项目名互相包含（「（第二次）」「-1」这类后缀差异）
+  if(target<0&&want){
+    for(i=0;i<projs.length;i++){
+      var pn=c360NormTitle(projs[i]&&projs[i].project_name);
+      if(pn&&(pn.indexOf(want)>=0||want.indexOf(pn)>=0)){target=i;break}
+    }
+  }
+  // ⑥ 下标兜底（搜索侧的 idx 与 360 渲染顺序同源）
+  if(target<0){
+    var idx=parseInt(projIdx,10);
+    if(!isNaN(idx)&&idx>=0&&idx<projs.length)target=idx;
+  }
+  if(target<0||!boxes[target])return false;
+  var box=boxes[target];
+
   // 展开这一条：写进 _c360Fold，切 tab 回来仍是展开状态
   if(typeof c360FoldSet==='function')c360FoldSet(box,true);
   else box.classList.remove('collapsed');
+
+  // 卡顶标出「就是这条标讯」：框架协议客户一张卡聚合了几十个合同，
+  // 只高亮不说明，用户会以为中标单位写错了（卡上是主合同那家，搜的是另一家）
+  var bodyEl=box.querySelector('.c360-fold-body');
+  if(bodyEl){
+    var old=bodyEl.querySelector('.c360-hit');
+    if(old&&old.parentNode)old.parentNode.removeChild(old);
+    if(extra.bidder||extra.no||extra.url){
+      var tip=document.createElement('div');
+      tip.className='c360-hit';
+      tip.innerHTML=c360HitHtml(extra);
+      // 卡上主合同的中标单位跟这条标讯不是同一家时，必须说清楚，
+      // 否则用户看到「中标公司：重庆三成佩奇」会以为定位错了（框架协议类特别常见）
+      var cardNames=(typeof projectBiddersOf==='function'?projectBiddersOf(projs[target]):[])||[];
+      var sameOne=false,bdWant=c360NormTitle(extra.bidder);
+      for(var ci=0;ci<cardNames.length;ci++){if(c360NormTitle(cardNames[ci])===bdWant){sameOne=true;break}}
+      if(extra.bidder&&!sameOne){
+        var note=document.createElement('div');
+        note.className='c360-hit-note';
+        note.innerHTML='这张卡把同名项目的多份合同并成了一条，卡上主合同的中标单位是「'
+          +h(cardNames.join('、')||'未填')+'」，你要找的是其中「'+h(extra.bidder)+'」那一份。';
+        tip.appendChild(note);
+      }
+      bodyEl.insertBefore(tip,bodyEl.firstChild);
+    }
+  }
+
   // 闪一下，让用户一眼看到是哪条
   box.classList.remove('c360-flash');
   void box.offsetWidth;                 // 强制重排，否则同一个 class 第二次加不会有动画

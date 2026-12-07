@@ -940,8 +940,12 @@ function gsCollect(q, cap){
   for(i=0;i<_lhits.length&&n<lim;i++){
     var l=_lhits[i];
     var buyer=l.name||l.buyer_norm||'';
+    // 副标题带金额与编号：框架协议类客户的几十条标讯全叫同一个名字，
+    // 只写「采购人 · 中标单位 · 日期」时几条看起来一模一样，分不出是哪一单
+    var _lNo=String(l.project_no||'').trim();
     out.push({group:'招标项目',icon:'🎯',title:l.project_name||l.name||'(未命名项目)',
-      sub:[buyer,l.win_bidder?'中标：'+l.win_bidder:'',_leadDate(l)].filter(Boolean).join(' · '),
+      sub:[buyer,l.win_bidder?'中标：'+l.win_bidder:'',l.win_amount?fmtMoneyExact(l.win_amount):'',_lNo,
+        _leadDate(l)].filter(Boolean).join(' · '),
       type:'lead',id:l.id});
     n++;
   }
@@ -1282,9 +1286,9 @@ function openNoticeDetail(id){
   if(l.project_no)rows.push(['项目编号',l.project_no]);
   if(l.region)rows.push(['所属地区',l.region]);
   if(l.industry)rows.push(['行业',l.industry]);
-  if(l.budget)rows.push(['项目预算',formatMoney(l.budget)]);
+  if(l.budget)rows.push(['项目预算',fmtMoneyExact(l.budget)]);
   if(l.win_bidder)rows.push(['中标单位',l.win_bidder]);
-  if(l.win_amount)rows.push(['中标金额',formatMoney(l.win_amount)]);
+  if(l.win_amount)rows.push(['中标金额',fmtMoneyExact(l.win_amount)]);
   if(l.win_date)rows.push(['中标日期',String(l.win_date).slice(0,10)]);
   if(l.publish_date)rows.push(['公告日期',String(l.publish_date).slice(0,10)]);
   var ph=_ndPhoneText(l);
@@ -1294,7 +1298,8 @@ function openNoticeDetail(id){
 
   var html='';
   if(l.converted_client_id){
-    html+='<div class="nd-tip">♻️ 这条标讯已转为客户'+(cliName?('「'+escHtml(cliName)+'」'):'')+'，改动会同步到该标讯记录；要看客户全貌请用下方按钮。</div>';
+    html+='<div class="nd-tip">♻️ 这条标讯已转为客户'+(cliName?('「'+escHtml(cliName)+'」'):'')
+      +'；要看它挂在客户档案的哪个项目下，点左下角「📍 在客户档案中定位这条标讯」。</div>';
   }
   for(var i=0;i<rows.length;i++){
     html+='<div class="c360-info-row"><span class="c360-info-label">'+escHtml(rows[i][0])+'</span>'
@@ -1307,8 +1312,8 @@ function openNoticeDetail(id){
     for(var k=0;k<packs.length;k++){
       var pk=packs[k]||{},seg=[];
       if(pk.bidder)seg.push('中标：'+pk.bidder);
-      if(pk.amount)seg.push('金额 '+formatMoney(pk.amount));
-      if(pk.budget)seg.push('预算 '+formatMoney(pk.budget));
+      if(pk.amount)seg.push('金额 '+fmtMoneyExact(pk.amount));
+      if(pk.budget)seg.push('预算 '+fmtMoneyExact(pk.budget));
       if(pk.name)seg.push(String(pk.name));
       html+='<div class="c360-info-row"><span class="c360-info-label">标包 '+(k+1)+'</span>'
         +'<span class="c360-info-value">'+escHtml(seg.join(' · ')||'-')+'</span></div>';
@@ -1324,7 +1329,8 @@ function openNoticeDetail(id){
       +'<div class="nd-notes">'+escHtml(l.notes)+'</div>';
   }
   if(cliId){
-    html+='<div class="nd-foot-hint">客户档案：'+escHtml(cliName||cliId.slice(0,8))+'（用下方「打开客户档案」查看全貌）</div>';
+    html+='<div class="nd-foot-hint">客户档案：'+escHtml(cliName||cliId.slice(0,8))
+      +'（点下方「📍 在客户档案中定位这条标讯」可直接展开并高亮到对应项目）</div>';
   }
   bodyEl.innerHTML=html;
   var cb=document.getElementById('nd-client-btn');
@@ -1339,8 +1345,24 @@ function ndOpenClient(){
   var cid=l.converted_client_id||l.client_id||'';
   closeNoticeDetail();
   if(!cid){showToast('这条标讯没有关联客户','error');return}
+  // 把这条标讯的唯一标识一起带过去，否则在客户 360 里只能按项目名找，
+  // 而框架协议客户的几十条标讯全叫同一个名字（如「框架协议类网站采购」）→ 必然指错
+  var extra={
+    no:l.project_no||'',
+    url:l.source_url||l.win_url||'',
+    bidder:l.win_bidder||'',
+    amount:l.win_amount||'',
+    date:l.win_date||l.publish_date||''
+  };
   switchTab('clients');
-  setTimeout(function(){openClient360(cid)},80);
+  setTimeout(function(){
+    if(typeof openClient360AtProject==='function'){
+      openClient360AtProject(cid,null,l.project_name||l.name||'',extra);
+    }else{
+      openClient360(cid);
+      showToast('浏览器缓存较旧，按 Ctrl+F5 强刷后即可自动定位');
+    }
+  },80);
 }
 function ndEditLead(){
   var id=_ndLeadId,obj=_ndLeadObj;
