@@ -81,6 +81,16 @@ function c360HitHtml(extra){
   var link=/^https?:\/\//i.test(u)?' <a href="'+h(u)+'" target="_blank" rel="noopener">公告原文 ↗</a>':'';
   return '<span class="c360-hit-tag">📍 你点的这条标讯</span><span class="c360-hit-txt">'+seg.join(' · ')+link+'</span>';
 }
+/** 项目的主编号：notes 里第一处「合同公告 · XXX」/「招标编号 XXX」，去掉 -01 这类合同分包后缀。
+ *  和 backfill-lead-projects.js 的 mainNoOf 必须一致，否则补进去的条目认不出来。 */
+function c360MainNo(p){
+  var n=String((p&&p.notes)||'');
+  var m=n.match(/合同公告\s*[·・]?\s*([A-Za-z0-9\-_\/\.]+)/);
+  if(m)return String(m[1]).toUpperCase().replace(/\s/g,'').replace(/-\d+$/,'');
+  m=n.match(/招标编号[：:\s]*([A-Za-z0-9\-_\/\.]+)/);
+  if(m)return String(m[1]).toUpperCase().replace(/\s/g,'').replace(/-\d+$/,'');
+  return '';
+}
 function c360FocusProject(projIdx,projTitle,extra){
   extra=extra||{};
   var body=document.getElementById('c360-body');
@@ -91,14 +101,21 @@ function c360FocusProject(projIdx,projTitle,extra){
   var projs=(c&&typeof client360ProjectsOf==='function')?client360ProjectsOf(c):[];
   var target=-1,i;
 
-  // ① 招标/合同编号（最硬的判据：同名项目只有编号能区分）
+  // ① 主编号严格相等（最准：库里一条合同就是一条项目，主编号写在 notes 开头）
   if(extra.no){
     var no=String(extra.no).trim();
     var noBase=no.replace(/-\d+$/,'');     // YBQ26A01216-01 → YBQ26A01216
+    var wantNo=String(noBase).toUpperCase().replace(/\s/g,'');
     for(i=0;i<projs.length;i++){
-      var nt=String((projs[i]&&projs[i].notes)||'')+' '+String((projs[i]&&projs[i].project_no)||'')
-        +' '+String((projs[i]&&projs[i].bidder_no)||'');
-      if(c360NoHit(nt,no)||c360NoHit(nt,noBase)){target=i;break}
+      var mn=c360MainNo(projs[i]);
+      if(mn&&mn===wantNo){target=i;break}
+    }
+    // ② notes 里只是「提到过」这个编号（老的聚合卡：notes 堆了一串招标编号）
+    if(target<0){
+      for(i=0;i<projs.length;i++){
+        var nt=String((projs[i]&&projs[i].notes)||'')+' '+String((projs[i]&&projs[i].project_no)||'');
+        if(c360NoHit(nt,no)||c360NoHit(nt,noBase)){target=i;break}
+      }
     }
   }
   // ② 公告 updateId（编号抓不到时兜底，同一页面多次采集编号可能为空）
@@ -473,14 +490,22 @@ async function renderClient360Overview(c,orders){
       +'<span style="flex:1;min-width:0">📦 项目信息 · '+projs.length+' 个</span>'
       +(projs.length>2?'<button type="button" id="c360-fold-btn-pj" class="c360-fold-all" onclick="c360FoldAll(\'pj\')">'+(c360AnyClosed('pj:'+c.id+':',projs.length,_pjAllOpen)?'⇕ 展开全部':'⇕ 收起全部')+'</button>':'')
       +'</div>';
+    // 同名项目计数：框架协议类客户一签几十份、名字全一样，光看标题分不出是哪一单
+    var _pjNameCnt={};
+    for(var _pn=0;_pn<projs.length;_pn++){
+      var _pnk=String(projs[_pn].project_name||'').replace(/[\s\u3000]/g,'');
+      if(_pnk)_pjNameCnt[_pnk]=(_pjNameCnt[_pnk]||0)+1;
+    }
     for(var pj=0;pj<projs.length;pj++){
       var pr=projs[pj];
       var _pKey='pj:'+c.id+':'+pj;
       var _pOpen=c360FoldOpen(_pKey,_pjAllOpen);
       // 收起时头部只留一行摘要：金额 + 复购/周期标记。
-      // 日期不放进来：项目名里多半带年份，而日期一放就把长项目名挤成「（2025 年...」，
-      // 想确认日期点开就有；完整的「名称 · 日期 · 金额」另挂在 title 上，鼠标悬停可见。
+      // 日期默认不放（项目名里多半带年份，挤掉长项目名不划算），
+      // 但同名项目 ≥2 个时标题完全一样，必须靠日期区分 → 这时把日期提到摘要首位。
       var _pSum=[];
+      var _pNmKey=String(pr.project_name||'').replace(/[\s\u3000]/g,'');
+      if(_pNmKey&&_pjNameCnt[_pNmKey]>1&&pr.bidding_date)_pSum.push(String(pr.bidding_date).slice(0,10));
       var _pAmt=projectBidAmount(pr);
       if(_pAmt>0)_pSum.push(formatMoney(_pAmt));
       if(projectRenewalFlag(pr,projs))_pSum.push('♻️复购');
