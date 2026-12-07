@@ -886,12 +886,27 @@ function gsCollect(q, cap){
     var c=_cc[i];
     out.push({group:'客户',icon:'🏢',title:c.name||'(未命名)',sub:[parseTypes(c.type).join('、'),c.address].filter(Boolean).join(' · '),type:'client',id:c.id});n++;
   }
+  // 中标记录（clients.projects 里的项目档案：某家公司作为中标方/集成商出现在哪些甲方项目里）
+  // 这是「搜一家公司，除了它自己还要看它在哪些客户的中标记录里」的关键数据源
+  n=0;
+  var _pi=_projIndex();
+  for(i=0;i<_pi.length&&n<lim;i++){
+    var pr=_pi[i];
+    if(pr.hay.indexOf(q)<0)continue;
+    out.push({
+      group:'中标记录',icon:'🏆',
+      title:pr.cname||'(未命名客户)',
+      sub:[pr.title,pr.bidder?'中标：'+pr.bidder:'',pr.date].filter(Boolean).join(' · '),
+      type:'clientproj',id:pr.cid,clientId:pr.cid,name:pr.title
+    });
+    n++;
+  }
   // 联系人
   n=0;
   for(i=0;i<allContacts.length&&n<lim;i++){
     var co=allContacts[i];
     var cl=_clientById(co.client_id);
-    var hay2=(co.name||'')+' '+(co.dept||'')+' '+(co.position||'')+' '+(co.phone||'')+' '+(co.landline||'')+' '+(co.email||'')+' '+(cl?cl.name:'');
+    var hay2=(co.name||'')+' '+(co.dept||'')+' '+(co.position||'')+' '+(co.phone||'')+' '+(co.landline||'')+' '+(co.email||'')+' '+(co.notes||'')+' '+(cl?cl.name:'');
     if(hay2.toLowerCase().indexOf(q)>=0){out.push({group:'联系人',icon:'👤',title:co.name||'(未命名)',sub:[co.position,co.dept,cl?cl.name:''].filter(Boolean).join(' · '),type:'contact',id:co.id,clientId:co.client_id});n++}
   }
   // 订单
@@ -907,19 +922,92 @@ function gsCollect(q, cap){
     var p=allProjects[i];
     if((p.name||'').toLowerCase().indexOf(q)>=0){out.push({group:'项目',icon:'📋',title:p.name||'(未命名)',sub:(p.status||p.stage||'')+'',type:'project',id:p.id,name:p.name});n++}
   }
-  // 线索（公海 + 我的线索，未加载就是空，不报错）
+  // 线索（公海 + 我的线索；全库模式下会懒加载一次，见 _gsEnsureLeads）
   n=0;
-  var _leads=(typeof allLeads!=='undefined'&&allLeads?allLeads:[]).concat(typeof poolLeads!=='undefined'&&poolLeads?poolLeads:[]);
+  var _leads=_gsLeadsAll();
   for(i=0;i<_leads.length&&n<lim;i++){
     var l=_leads[i];
     if(!l)continue;
-    var hay4=[l.name,l.project_name,l.contact_name,l.contact_mobile,l.contact_phone,l.buyer_norm].join(' ');
+    var hay4=[l.name,l.company_name,l.project_name,l.contact_name,l.contact_mobile,l.contact_phone,l.buyer_norm,
+      l.win_bidder,l.bidder_name,l.bidder_company,arrText(l.bidding_companies),l.notes].join(' ');
     if(hay4.toLowerCase().indexOf(q)>=0){
-      out.push({group:'线索',icon:'🎯',title:l.project_name||l.name||'(未命名线索)',sub:[l.name,l.contact_name].filter(Boolean).join(' · '),type:'lead',id:l.id});
+      out.push({group:'线索',icon:'🎯',title:l.project_name||l.name||'(未命名线索)',
+        sub:[l.company_name||l.name,l.win_bidder?'中标：'+l.win_bidder:'',l.contact_name].filter(Boolean).join(' · '),
+        type:'lead',id:l.id});
       n++;
     }
   }
   return out;
+}
+
+/** 线索里公司/中标人可能是数组或 JSON 字符串，统一拍平成一行文本 */
+function arrText(v){
+  if(!v)return '';
+  if(Array.isArray(v))return v.map(function(x){return x&&x.name?x.name:(typeof x==='string'?x:'')}).join(' ');
+  if(typeof v==='string'){
+    try{var a=JSON.parse(v);return Array.isArray(a)?arrText(a):v}catch(e){return v}
+  }
+  return '';
+}
+
+/** 客户 projects（jsonb 数组，也可能被前端存成 JSON 字符串）→ 数组 */
+function _projsOf(c){
+  var p=c&&c.projects;
+  if(Array.isArray(p))return p;
+  if(typeof p==='string'&&p){try{var a=JSON.parse(p);return Array.isArray(a)?a:[]}catch(e){return []}}
+  return [];
+}
+// 中标记录索引：把每个客户 projects 里的项目拍平，供「搜公司名 → 看它在哪些客户的项目里中标」用
+var _projIdxCache=null,_projIdxLen=-1,_projIdxAt=0;
+function _projIndex(){
+  var now=Date.now();
+  if(_projIdxCache&&_projIdxLen===allClients.length&&(now-_projIdxAt)<60000)return _projIdxCache;
+  var out=[],i,j,k;
+  for(i=0;i<allClients.length;i++){
+    var c=allClients[i],ps=_projsOf(c);
+    if(!ps.length)continue;
+    for(j=0;j<ps.length;j++){
+      var p=ps[j];if(!p||typeof p!=='object')continue;
+      var bidders=[];
+      if(p.bidder_company)bidders.push(String(p.bidder_company).trim());
+      if(p.bidder_name)bidders.push(String(p.bidder_name).trim());
+      if(Array.isArray(p.bidder_companies)){for(k=0;k<p.bidder_companies.length;k++){var bc=p.bidder_companies[k];if(bc&&bc.name)bidders.push(String(bc.name).trim())}}
+      var title=String(p.project_name||p.name||'').trim()||'(未命名项目)';
+      var hay=[c.name,title,p.bidder_name,p.bidder_company,bidders.join(' '),p.bidder_phone,
+        p.client_owner,p.notes,p.bid_amount,p.project_no].join(' ').toLowerCase();
+      out.push({cid:c.id,cname:c.name||'',title:title,bidder:bidders[0]||'',date:p.bidding_date||p.date||'',hay:hay});
+    }
+  }
+  _projIdxCache=out;_projIdxLen=allClients.length;_projIdxAt=now;
+  return out;
+}
+
+/** 全库搜索用的线索集合：优先用已加载的，其次用懒加载缓存 */
+var _gsLeads=null,_gsLeadsLoading=false;
+function _gsLeadsAll(){
+  if(_gsLeads)return _gsLeads;
+  var known=(typeof allLeads!=='undefined'&&allLeads?allLeads:[]).concat(typeof poolLeads!=='undefined'&&poolLeads?poolLeads:[]);
+  return known;
+}
+/** 进「全库」时补一次线索全表（原来必须先去销售页签、否则线索搜不到） */
+function _gsEnsureLeads(cb){
+  if(_gsLeads){if(cb)cb();return}
+  if(_gsLeadsLoading)return;
+  _gsLeadsLoading=true;
+  var fallback=_gsLeadsAll();
+  var done=function(err,rows){
+    _gsLeadsLoading=false;
+    if(err){console.warn('全库搜索取线索失败：',err);_gsLeads=fallback;if(cb)cb();return}
+    _gsLeads=rows||fallback;
+    if(cb)cb();
+  };
+  try{
+    sb.from('lead_pool')
+      .select('id,company_name,project_name,contact_name,contact_mobile,contact_phone,win_bidder,bidder_name,bidder_company,bidding_companies,notes,status,assigned_to,review_status')
+      .eq('company_id',currentCompanyId)
+      .limit(6000)
+      .then(function(res){done(res&&res.error,res&&res.data)},function(e){done(e,null)});
+  }catch(e){done(e,null)}
 }
 // 客户 id → 客户对象（全局搜索里原来每次都全表 for 循环找，条数一多就卡）
 var _clientIdxCache=null,_clientIdxSize=-1;
@@ -933,7 +1021,7 @@ function _clientById(id){
 function gsRun(){
   var q=(document.getElementById('gs-input').value||'').trim().toLowerCase();
   var box=document.getElementById('gs-results');if(!box)return;
-  if(!q){_gsItems=[];_gsIdx=-1;box.innerHTML='<div class="gs-empty">输入关键词，搜索客户 / 联系人 / 订单 / 项目</div>';return}
+  if(!q){_gsItems=[];_gsIdx=-1;box.innerHTML='<div class="gs-empty">输入关键词，搜索客户 / 联系人 / 中标记录 / 订单 / 项目 / 线索</div>';return}
   _gsItems=gsCollect(q);_gsIdx=_gsItems.length?0:-1;
   if(!_gsItems.length){box.innerHTML='<div class="gs-empty">未找到与「'+escHtml(q)+'」相关的结果</div>';return}
   var html='',lastGroup='';
@@ -964,6 +1052,11 @@ function gsOpen(i){gsOpenItem(_gsItems[i])}
 function gsOpenItem(it){
   if(!it)return;
   if(it.type==='client'){closeGlobalSearch();openClient360(it.id);}
+  else if(it.type==='clientproj'){
+    // 中标记录：打开项目所属的甲方客户 360（项目本身挂在客户的 projects 里，没有独立详情页）
+    closeGlobalSearch();
+    if(it.clientId){switchTab('clients');setTimeout(function(){openClient360(it.clientId)},80)}
+  }
   else if(it.type==='contact'){
     closeGlobalSearch();
     if(it.clientId){switchTab('clients');setTimeout(function(){openClient360(it.clientId)},80)}
@@ -1011,8 +1104,9 @@ function onSearchScopeChange(){
   var el=document.getElementById('search-scope');
   searchScope=(el&&el.value)==='all'?'all':'client';
   var inp=document.getElementById('search-input');
-  if(inp)inp.placeholder=searchScope==='all'?'搜索客户 / 联系人 / 项目 / 订单 / 线索…':'搜索客户...';
+  if(inp)inp.placeholder=searchScope==='all'?'搜索公司名 / 联系人 / 项目 / 中标记录 / 线索…':'搜索客户...';
   clientPage=1;
+  if(searchScope==='all')_gsEnsureLeads(function(){var q=(document.getElementById('search-input').value||'').trim();if(q)_applySearchScope(q)});
   _debouncedRenderList();
 }
 function _setScopeHidden(id,hide){
@@ -1036,6 +1130,8 @@ function _applySearchScope(q){
   _setScopeHidden('empty-state',true);
   box.classList.remove('hidden');
   renderAllSearch(q);
+  // 线索之前没进过销售页签就是空的，这里懒加载一次再重画（只拉一次）
+  if(!_gsLeads)_gsEnsureLeads(function(){if(searchScope==='all'){var v=(document.getElementById('search-input').value||'').trim();if(v)renderAllSearch(v)}});
   return true;
 }
 function renderAllSearch(q){
@@ -1043,7 +1139,7 @@ function renderAllSearch(q){
   _casItems=gsCollect(q,400);
   if(!_casItems.length){
     box.innerHTML='<div class="cas-empty">未找到与「'+escHtml(q)+'」相关的内容<br>'
-      +'<span style="font-size:12px;color:var(--text3)">客户名称、联系人姓名/电话、项目名、订单号、线索都能搜</span></div>';
+      +'<span style="font-size:12px;color:var(--text3)">客户名称/地址、联系人姓名/电话、客户项目里的中标单位、订单号、线索都能搜</span></div>';
     return;
   }
   var cnt={},order=[],i;
