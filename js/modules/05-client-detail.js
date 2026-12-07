@@ -864,6 +864,11 @@ function openGlobalSearch(){
   var inp=document.getElementById('gs-input');
   if(inp){inp.value='';inp.focus()}
   gsRun();
+  // 浮层也要能搜到招标项目：没加载过就补一次，到位后重跑当前关键词
+  if(!_gsLeads||!_gsLeads.length)_gsEnsureLeads(function(){
+    var v=(document.getElementById('gs-input').value||'').trim();
+    if(v&&!ov.classList.contains('hidden'))gsRun();
+  });
 }
 function closeGlobalSearch(){
   var ov=document.getElementById('gs-overlay');if(ov)ov.classList.add('hidden');
@@ -892,13 +897,40 @@ function gsCollect(q, cap){
   var _pi=_projIndex();
   for(i=0;i<_pi.length&&n<lim;i++){
     var pr=_pi[i];
-    if(pr.hay.indexOf(q)<0)continue;
+    if(!searchHit(pr.hay,q))continue;
     out.push({
       group:'中标记录',icon:'🏆',
       title:pr.cname||'(未命名客户)',
-      sub:[pr.title,pr.bidder?'中标：'+pr.bidder:'',pr.date].filter(Boolean).join(' · '),
+      sub:[pr.title,pr.bidderAll?'中标：'+pr.bidderAll:'',pr.date].filter(Boolean).join(' · '),
       type:'clientproj',id:pr.cid,clientId:pr.cid,name:pr.title
     });
+    n++;
+  }
+  // 招标项目（lead_pool：甲方招标公告 + 中标结果；全库模式下会分页拉全量，见 _gsEnsureLeads）
+  // 口径：采购人单位名在 name；中标单位在 win_bidder（分包明细在 win_packages[].bidder）
+  // 放在「中标记录」之后，是搜一家集成商时最该先看到的内容
+  n=0;
+  var _leads=_gsLeadsAll();
+  var _lhits=[];
+  for(i=0;i<_leads.length;i++){
+    var l=_leads[i];
+    if(!l)continue;
+    var hay4=[l.name,l.project_name,l.contact_name,l.contact_mobile,l.contact_phone,l.buyer_norm,
+      l.win_bidder,arrText(l.win_packages),l.notes,l.region,l.industry,l.project_no,l.source_url,l.address].join(' ');
+    if(hay4.toLowerCase().indexOf(q)>=0)_lhits.push(l);
+  }
+  // 「近期招标」——按中标/公告日期倒序，最近的排前面
+  _lhits.sort(function(a,b){
+    var da=_leadDate(a),db=_leadDate(b);
+    if(da===db)return 0;
+    return db>da?1:-1;
+  });
+  for(i=0;i<_lhits.length&&n<lim;i++){
+    var l=_lhits[i];
+    var buyer=l.name||l.buyer_norm||'';
+    out.push({group:'招标项目',icon:'🎯',title:l.project_name||l.name||'(未命名项目)',
+      sub:[buyer,l.win_bidder?'中标：'+l.win_bidder:'',_leadDate(l)].filter(Boolean).join(' · '),
+      type:'lead',id:l.id});
     n++;
   }
   // 联系人
@@ -922,30 +954,26 @@ function gsCollect(q, cap){
     var p=allProjects[i];
     if((p.name||'').toLowerCase().indexOf(q)>=0){out.push({group:'项目',icon:'📋',title:p.name||'(未命名)',sub:(p.status||p.stage||'')+'',type:'project',id:p.id,name:p.name});n++}
   }
-  // 线索（公海 + 我的线索；全库模式下会懒加载一次，见 _gsEnsureLeads）
-  n=0;
-  var _leads=_gsLeadsAll();
-  for(i=0;i<_leads.length&&n<lim;i++){
-    var l=_leads[i];
-    if(!l)continue;
-    var hay4=[l.name,l.company_name,l.project_name,l.contact_name,l.contact_mobile,l.contact_phone,l.buyer_norm,
-      l.win_bidder,l.bidder_name,l.bidder_company,arrText(l.bidding_companies),l.notes].join(' ');
-    if(hay4.toLowerCase().indexOf(q)>=0){
-      out.push({group:'线索',icon:'🎯',title:l.project_name||l.name||'(未命名线索)',
-        sub:[l.company_name||l.name,l.win_bidder?'中标：'+l.win_bidder:'',l.contact_name].filter(Boolean).join(' · '),
-        type:'lead',id:l.id});
-      n++;
-    }
-  }
   return out;
 }
 
-/** 线索里公司/中标人可能是数组或 JSON 字符串，统一拍平成一行文本 */
+/** 数组/JSON 文本统一拍平成一行可搜索文本
+ *  兼容三种元素形态：字符串、"name"（客户名/公司名）、"bidder"（lead_pool.win_packages 里的中标单位） */
 function arrText(v){
   if(!v)return '';
-  if(Array.isArray(v))return v.map(function(x){return x&&x.name?x.name:(typeof x==='string'?x:'')}).join(' ');
+  if(Array.isArray(v)){
+    return v.map(function(x){
+      if(x==null)return '';
+      if(typeof x==='string'||typeof x==='number')return String(x);
+      if(typeof x==='object')return [x.name,x.bidder,x.company,x.label,x.title].filter(function(s){return !!s}).join(' ')||'';
+      return '';
+    }).filter(Boolean).join(' ');
+  }
   if(typeof v==='string'){
-    try{var a=JSON.parse(v);return Array.isArray(a)?arrText(a):v}catch(e){return v}
+    var s=v.trim();
+    if(!s)return '';
+    if(s.charAt(0)==='['||s.charAt(0)==='{'){try{return arrText(JSON.parse(s))}catch(e){return v}}
+    return v;
   }
   return '';
 }
@@ -957,25 +985,48 @@ function _projsOf(c){
   if(typeof p==='string'&&p){try{var a=JSON.parse(p);return Array.isArray(a)?a:[]}catch(e){return []}}
   return [];
 }
+/** 一个项目里的全部中标单位名（兼容 bidder_companies 元素是字符串或 {name}） */
+function _bidderNames(p){
+  var out=[],i,k;
+  if(!p||typeof p!=='object')return out;
+  if(p.bidder_company)out.push(String(p.bidder_company).trim());
+  if(p.bidder_name)out.push(String(p.bidder_name).trim());
+  var bc=p.bidder_companies;
+  if(Array.isArray(bc)){
+    for(i=0;i<bc.length;i++){
+      var x=bc[i];
+      if(!x)continue;
+      if(typeof x==='string')out.push(x.trim());
+      else if(typeof x==='object'){
+        var nm=x.name||x.bidder||x.company;
+        if(nm)out.push(String(nm).trim());
+      }
+    }
+  }
+  var seen={},uniq=[];
+  for(i=0;i<out.length;i++){
+    var s=out[i];
+    if(!s||seen[s])continue;
+    seen[s]=1;uniq.push(s);
+  }
+  return uniq;
+}
 // 中标记录索引：把每个客户 projects 里的项目拍平，供「搜公司名 → 看它在哪些客户的项目里中标」用
 var _projIdxCache=null,_projIdxLen=-1,_projIdxAt=0;
 function _projIndex(){
   var now=Date.now();
   if(_projIdxCache&&_projIdxLen===allClients.length&&(now-_projIdxAt)<60000)return _projIdxCache;
-  var out=[],i,j,k;
+  var out=[],i,j;
   for(i=0;i<allClients.length;i++){
     var c=allClients[i],ps=_projsOf(c);
     if(!ps.length)continue;
     for(j=0;j<ps.length;j++){
       var p=ps[j];if(!p||typeof p!=='object')continue;
-      var bidders=[];
-      if(p.bidder_company)bidders.push(String(p.bidder_company).trim());
-      if(p.bidder_name)bidders.push(String(p.bidder_name).trim());
-      if(Array.isArray(p.bidder_companies)){for(k=0;k<p.bidder_companies.length;k++){var bc=p.bidder_companies[k];if(bc&&bc.name)bidders.push(String(bc.name).trim())}}
+      var bidders=_bidderNames(p);
       var title=String(p.project_name||p.name||'').trim()||'(未命名项目)';
-      var hay=[c.name,title,p.bidder_name,p.bidder_company,bidders.join(' '),p.bidder_phone,
+      var hay=[c.name,title,bidders.join(' '),p.bidder_phone,
         p.client_owner,p.notes,p.bid_amount,p.project_no].join(' ').toLowerCase();
-      out.push({cid:c.id,cname:c.name||'',title:title,bidder:bidders[0]||'',date:p.bidding_date||p.date||'',hay:hay});
+      out.push({cid:c.id,cname:c.name||'',title:title,bidder:bidders[0]||'',bidderAll:bidders.join('、'),date:p.bidding_date||p.date||'',hay:hay});
     }
   }
   _projIdxCache=out;_projIdxLen=allClients.length;_projIdxAt=now;
@@ -983,31 +1034,64 @@ function _projIndex(){
 }
 
 /** 全库搜索用的线索集合：优先用已加载的，其次用懒加载缓存 */
-var _gsLeads=null,_gsLeadsLoading=false;
+var _gsLeads=null,_gsLeadsLoading=false,_gsLeadsCbs=[];
 function _gsLeadsAll(){
-  if(_gsLeads)return _gsLeads;
+  if(_gsLeads&&_gsLeads.length)return _gsLeads;
   var known=(typeof allLeads!=='undefined'&&allLeads?allLeads:[]).concat(typeof poolLeads!=='undefined'&&poolLeads?poolLeads:[]);
   return known;
 }
-/** 进「全库」时补一次线索全表（原来必须先去销售页签、否则线索搜不到） */
+/** lead_pool 真实列名。
+ *  ⛔ 这里绝不能写 company_name / bidder_name / bidder_company / bidding_companies —— 这四列在表里不存在，
+ *  PostgREST 会整条查询 42703 报错 → 全库「线索」组永远空白（搜集成商看不到甲方招标项目就是这个原因）。
+ *  采购人单位名 = name；中标单位 = win_bidder；分包中标明细 = win_packages[{no,amount,bidder}]。 */
+var GS_LEAD_COLS='id,name,project_name,contact_name,contact_mobile,contact_phone,'
+  +'win_bidder,win_amount,win_date,win_packages,notes,status,review_status,'
+  +'buyer_norm,publish_date,region,budget,source_url,address,industry,project_no';
+var GS_LEAD_PAGE=2000,GS_LEAD_MAX=8000;
+/** 进「全库」时把线索表分页拉全（PostgREST 单次最多 1000 行，`.limit(6000)` 会被静默截到 1000） */
 function _gsEnsureLeads(cb){
-  if(_gsLeads){if(cb)cb();return}
+  if(cb)_gsLeadsCbs.push(cb);
+  if(_gsLeads&&_gsLeads.length){_gsFlushLeadsCbs();return}
   if(_gsLeadsLoading)return;
   _gsLeadsLoading=true;
-  var fallback=_gsLeadsAll();
-  var done=function(err,rows){
+  var got=[],finished=false,timer=null;
+  var finish=function(){
+    if(finished)return;
+    finished=true;
+    if(timer)clearTimeout(timer);
     _gsLeadsLoading=false;
-    if(err){console.warn('全库搜索取线索失败：',err);_gsLeads=fallback;if(cb)cb();return}
-    _gsLeads=rows||fallback;
-    if(cb)cb();
+    var known=_gsLeadsAll();
+    _gsLeads=got.length?got:known;
+    _gsFlushLeadsCbs();
   };
-  try{
+  // 兜底：网络挂住/被拦截时不能永远显示「加载中」，否则线索组一辈子出不来
+  timer=setTimeout(function(){console.warn('全库搜索取线索超时，先用已加载的部分');finish()},8000);
+  var step=function(from){
     sb.from('lead_pool')
-      .select('id,company_name,project_name,contact_name,contact_mobile,contact_phone,win_bidder,bidder_name,bidder_company,bidding_companies,notes,status,assigned_to,review_status')
+      .select(GS_LEAD_COLS)
       .eq('company_id',currentCompanyId)
-      .limit(6000)
-      .then(function(res){done(res&&res.error,res&&res.data)},function(e){done(e,null)});
-  }catch(e){done(e,null)}
+      .order('id',{ascending:true})
+      .range(from,from+GS_LEAD_PAGE-1)
+      .then(function(res){
+        if(res&&res.error){console.warn('全库搜索取线索失败：',res.error.message||res.error);finish();return}
+        var rows=(res&&res.data)||[];
+        if(rows.length)got=got.concat(rows);
+        if(rows.length<GS_LEAD_PAGE||got.length>=GS_LEAD_MAX){finish();return}
+        step(from+GS_LEAD_PAGE);
+      })
+      // ⛔ PostgREST 的 thenable 只把结果传给第一个回调，失败必须用 catch，写 .then(ok,err) 会永久挂住
+      .catch(function(e){console.warn('全库搜索取线索失败：',e&&e.message||e);finish()});
+  };
+  try{step(0)}catch(e){console.warn('全库搜索取线索异常：',e);finish()}
+}
+function _gsFlushLeadsCbs(){
+  var cbs=_gsLeadsCbs;_gsLeadsCbs=[];
+  for(var i=0;i<cbs.length;i++){try{cbs[i]()}catch(e){console.error(e)}}
+}
+/** 线索的“近期”排序键：中标日期 > 公告日期，取 YYYY-MM-DD */
+function _leadDate(l){
+  var s=String((l&&(l.win_date||l.publish_date))||'');
+  return s?s.slice(0,10):'';
 }
 // 客户 id → 客户对象（全局搜索里原来每次都全表 for 循环找，条数一多就卡）
 var _clientIdxCache=null,_clientIdxSize=-1;
@@ -1021,7 +1105,7 @@ function _clientById(id){
 function gsRun(){
   var q=(document.getElementById('gs-input').value||'').trim().toLowerCase();
   var box=document.getElementById('gs-results');if(!box)return;
-  if(!q){_gsItems=[];_gsIdx=-1;box.innerHTML='<div class="gs-empty">输入关键词，搜索客户 / 联系人 / 中标记录 / 订单 / 项目 / 线索</div>';return}
+  if(!q){_gsItems=[];_gsIdx=-1;box.innerHTML='<div class="gs-empty">输入关键词，搜公司名 / 联系人 / 中标记录 / 招标项目</div>';return}
   _gsItems=gsCollect(q);_gsIdx=_gsItems.length?0:-1;
   if(!_gsItems.length){box.innerHTML='<div class="gs-empty">未找到与「'+escHtml(q)+'」相关的结果</div>';return}
   var html='',lastGroup='';
@@ -1104,7 +1188,7 @@ function onSearchScopeChange(){
   var el=document.getElementById('search-scope');
   searchScope=(el&&el.value)==='all'?'all':'client';
   var inp=document.getElementById('search-input');
-  if(inp)inp.placeholder=searchScope==='all'?'搜索公司名 / 联系人 / 项目 / 中标记录 / 线索…':'搜索客户...';
+  if(inp)inp.placeholder=searchScope==='all'?'搜公司名 / 联系人 / 项目 / 中标记录 / 招标项目…':'搜索客户...';
   clientPage=1;
   if(searchScope==='all')_gsEnsureLeads(function(){var q=(document.getElementById('search-input').value||'').trim();if(q)_applySearchScope(q)});
   _debouncedRenderList();
@@ -1130,22 +1214,28 @@ function _applySearchScope(q){
   _setScopeHidden('empty-state',true);
   box.classList.remove('hidden');
   renderAllSearch(q);
-  // 线索之前没进过销售页签就是空的，这里懒加载一次再重画（只拉一次）
-  if(!_gsLeads)_gsEnsureLeads(function(){if(searchScope==='all'){var v=(document.getElementById('search-input').value||'').trim();if(v)renderAllSearch(v)}});
+  // 线索之前没进过销售页签就是空的，这里分页拉全量再重画（拉过一次就缓存）
+  if(!_gsLeads||!_gsLeads.length)_gsEnsureLeads(function(){if(searchScope==='all'){var v=(document.getElementById('search-input').value||'').trim();if(v)renderAllSearch(v)}});
   return true;
 }
 function renderAllSearch(q){
   var box=document.getElementById('client-allsearch');
   _casItems=gsCollect(q,400);
   if(!_casItems.length){
+    if(_gsLeadsLoading){
+      box.innerHTML='<div class="cas-empty">正在加载招标线索数据…<br>'
+        +'<span style="font-size:12px;color:var(--text3)">首次进入「全库」要把 lead_pool 全量拉一次（约 3800 条），之后有缓存</span></div>';
+      return;
+    }
     box.innerHTML='<div class="cas-empty">未找到与「'+escHtml(q)+'」相关的内容<br>'
-      +'<span style="font-size:12px;color:var(--text3)">客户名称/地址、联系人姓名/电话、客户项目里的中标单位、订单号、线索都能搜</span></div>';
+      +'<span style="font-size:12px;color:var(--text3)">客户名/地址、联系人姓名/电话、客户项目里的中标单位、招标项目（含中标结果）、订单号都能搜</span></div>';
     return;
   }
   var cnt={},order=[],i;
   for(i=0;i<_casItems.length;i++){var it=_casItems[i];if(!cnt[it.group]){cnt[it.group]=0;order.push(it.group)}cnt[it.group]++}
   var chips='';
   for(i=0;i<order.length;i++)chips+='<span class="cas-chip">'+order[i]+' '+cnt[order[i]]+'</span>';
+  if(_gsLeadsLoading)chips+='<span class="cas-chip cas-chip-wait">线索加载中…</span>';
   var html='<div class="cas-head"><b>'+_casItems.length+'</b> 条与「'+escHtml(q)+'」相关'+chips+'</div><div class="cas-list">';
   var last='';
   for(i=0;i<_casItems.length;i++){
