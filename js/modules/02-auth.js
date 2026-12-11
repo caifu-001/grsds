@@ -894,6 +894,18 @@ function ctConflictIndex(){
   if(_ctConflictIdxSrc!==allContacts){_ctConflictIdx=ctMobileNameIndex(allContacts);_ctConflictIdxSrc=allContacts}
   return _ctConflictIdx;
 }
+/**
+ * 联系人「内容」被改了（数组引用没变，只是某行 notes/name/phone 被 PATCH）→
+ * 所有按 allContacts 引用缓存的索引都必须显式失效，否则客户页冲突统计、360 提示、联系人查找
+ * 都还拿着旧数据 —— 表现就是「改完了，客户卡片还显示冲突」。
+ * 各模块里的索引变量都是全局 var，这里统一清；调用方再 renderList() 重绘客户页。
+ */
+function invalidateContactIndexes(){
+  _ctConflictIdx=null;_ctConflictIdxSrc=null;
+  _contactsIdx=null;_contactsIdxSrc=null;
+  _contactByIdIdx=null;_contactByIdSrc=null;
+  _c360NmIdx=null;_c360NmIdxSrc=null;
+}
 /** 与 c360NameHintOf 同口径，但走手机号索引（客户页要一次扫全库，不能用 O(n) 的数组版） */
 function ctNameHintFromIndex(co,idx){
   var cands=ctVisibleNameCands(co,ctMergeNameCandidates(ctNameCandidatesFromIndex(co,idx),[]));

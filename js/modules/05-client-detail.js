@@ -155,6 +155,15 @@ async function openClient360Conflicts(id){
     if(String(c360ClientId)===String(id))switchClient360Tab('contacts');
   }catch(e){console.error(e)}
 }
+/**
+ * 联系人改动（确认 / 办公电话 / 采纳真名 / 忽略 / 增删改）写库成功后调用：
+ * 先失效所有按 allContacts 引用缓存的索引，再重绘客户列表 ——
+ * 冲突筛选计数和卡片徽标才会立刻跟着变。360 与表单共用这一条出口。
+ */
+function refreshClientsAfterContactEdit(){
+  if(typeof invalidateContactIndexes==='function')invalidateContactIndexes();
+  try{renderList()}catch(e){console.warn('[refreshClients] renderList failed',e)}
+}
 /** 刷新冲突筛选下拉的计数（复用 renderList 已算好的统计，不多扫一遍库） */
 function updateConflictFilterCounts(cnt){
   var sel=document.getElementById('conflict-filter');
@@ -1729,6 +1738,7 @@ var ctUseNameHint=async function(i){
   var t=cands[0];
   var r=await ctAdoptNameSmart(co,t.name,t.url||'');
   if(!r.ok)return;
+  refreshClientsAfterContactEdit();
   if(r.merged){
     // 占位行已被并入已有真名行：从内存表单里也摘掉，避免保存时又被写回去
     var fi=formContacts.indexOf(co);
@@ -1844,6 +1854,7 @@ var ctConfirm=async function(i){
   if(!w.hit){showToast('确认失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
   co.notes=nn;
   refCt();
+  refreshClientsAfterContactEdit();
   showToast('已确认，这条不会再被自动采集修改');
 };
 /**
@@ -1863,6 +1874,7 @@ var ctToggleOffice=async function(i){
   if(!w.hit){showToast('标注失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
   co.notes=nn;
   refCt();
+  refreshClientsAfterContactEdit();
   showToast(on?'已标注「单位办公电话」，不再按错挂/冲突提示':'已取消办公电话标记');
 };
 // 联系人改名 → 项目里关联这个联系人的「甲方负责人」chip 立刻跟着变，

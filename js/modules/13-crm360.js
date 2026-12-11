@@ -7,6 +7,9 @@ function closeClient360(){
   _destroyChart('c360Bidding');
   document.getElementById('client360-modal').classList.add('hidden');
   c360ClientId=null;
+  // 兜底：只要进过 360 就可能改过联系人（标注/确认/采纳/转移/删除），
+  // 关闭时强制失效索引并重绘客户页，保证冲突徽标与筛选计数是最新状态。
+  if(typeof refreshClientsAfterContactEdit==='function')refreshClientsAfterContactEdit();
 }
 
 async function openClient360(clientId){
@@ -807,6 +810,7 @@ async function confirmContact360(id){
   var w=await safeWriteContacts('update',{notes:nn},co.id);
   if(!w.hit){showToast('确认失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
   co.notes=nn;
+  refreshClientsAfterContactEdit();
   showToast('已确认，这条不会再被自动采集修改');
   switchClient360Tab('contacts');
 }
@@ -824,6 +828,7 @@ async function toggleOffice360(id){
   var w=await safeWriteContacts('update',{notes:nn},co.id);
   if(!w.hit){showToast('标注失败：'+(((w.error||{}).message)||'未命中该行'),'error');return}
   co.notes=nn;
+  refreshClientsAfterContactEdit();
   showToast(on?'已标注「单位办公电话」，不再按错挂/冲突提示':'已取消办公电话标记');
   switchClient360Tab('contacts');
 }
@@ -935,12 +940,14 @@ async function c360AdoptName(id,name,url){
   if(!co)return;
   var r=await ctAdoptNameSmart(co,name,url||'');
   if(!r.ok)return;
+  refreshClientsAfterContactEdit();
   showToast(r.merged?('已合并，只保留一条「'+r.name+'」'):('已改成「'+r.name+'」，留痕写在备注里'));
   switchClient360Tab('contacts');
 }
 /** 忽略某条候选：只记本地，不动库 */
 function c360MuteNameHint(id,name){
   ctMuteNameHint(id,name);
+  refreshClientsAfterContactEdit();
   var c=allClients.find(function(x){return x.id===c360ClientId});
   if(c)renderClient360Contacts(c);
 }
