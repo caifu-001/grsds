@@ -636,6 +636,9 @@ function applyClientRows(raw,contacts,opts){
   _clientOrderCache={};       // 订单数据变了，卡片上的成交概览要重算
   buildFilterSelect();        // 客户数据变了，刷新筛选下拉的计数
   renderList();
+  // 客户数据变了（含写库后刷新、企查查后台补地址后的静默校正）：地图若开着，
+  // 必须按新地址重算聚合——mapRenderSide 只重绘旧快照，不会重新解析地区
+  if(typeof refreshMapAfterClientChange==='function')refreshMapAfterClientChange();
   if(typeof checkBirthdayReminders==='function')checkBirthdayReminders();
 }
 

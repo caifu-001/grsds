@@ -46,10 +46,11 @@ function geoCore(name){
   s=s.replace(/(土家族苗族自治县|苗族土家族自治县|土家族自治县|苗族自治县|蒙古族自治县|各族自治县|自治县|自治旗|自治州|地区|矿区|林区|新区|盟|区|县|市|旗)$/,'');
   return s;
 }
-/** 客户用于地理匹配的文本：地址优先，名称里常带「XX区/县」兜底 */
+/** 客户用于地理匹配的文本：注册地址优先（company_info.reg_address > clients.address），名称兜底 */
 function geoTextOf(c){
   if(!c)return '';
-  return String(c.address||'')+' '+String(c.name||'');
+  var a=(typeof clientRegAddrOf==='function')?clientRegAddrOf(c):String(c.address||'');
+  return String(a||'')+' '+String(c.name||'');
 }
 /** feature 的经纬度包围盒面积（度²）：用来判断小到放不下文字标签的区县 */
 function geoFeatureArea(f){
@@ -271,6 +272,7 @@ function mapEnsureDom(){
    +'    <select id="cmap-scope" onchange="mapScopeChange(this.value)" title="统计范围">'
    +'     <option value="filtered">当前筛选结果</option><option value="all">全部客户</option>'
    +'    </select>'
+   +'    <button class="cmap-refresh" onclick="mapRefreshFromServer()" title="重新拉取客户数据，按最新注册地址刷新定位">↻</button>'
    +'    <button class="cmap-x" onclick="clientMapClose()" title="关闭（Esc）">✕</button>'
    +'   </div>'
    +'  </div>'
@@ -342,6 +344,20 @@ async function mapScopeChange(scope){
   if(sel&&sel.value!==scope)sel.value=scope;
   await mapReset(scope);
 }
+/** 面板上的「↻」：企查查在后台补地址、或别处改了客户资料后，手动拉一次最新库再重算 */
+async function mapRefreshFromServer(){
+  if(!_mapState)return;
+  var scope=_mapState.scope;
+  mapLoading('正在拉取最新注册地址…');
+  try{
+    if(typeof loadClients==='function')await loadClients({silent:true});
+    await mapReset(scope);
+    showToast('已按最新注册地址刷新地图定位','success');
+  }catch(e){
+    mapLoading('');
+    showToast('刷新失败：'+((e&&e.message)||e),'error');
+  }
+}
 
 async function mapReset(scope){
   var pool=mapScopeClients(scope);
@@ -352,6 +368,9 @@ async function mapReset(scope){
     var both=await Promise.all([mapLoadGeo(100000),mapLoadIndex(),geoRegionLoad()]);
     var geo=both[0];
     if(seq!==_mapSeq||!_mapState)return;
+    // 加载地图期间客户数据可能刚被改过（保存地址 / 后台静默校正）——再取一次，别用旧快照
+    pool=mapScopeClients(scope);
+    _mapState.pool=pool;
     _mapState.stack.push({adcode:100000,geo:geo,pool:pool,agg:mapAggProv(pool,geo.features),depth:0,title:'全国'});
     await mapRender(seq);
   }catch(e){
@@ -432,6 +451,52 @@ function mapBackTo(idx){
   _mapState.stack=_mapState.stack.slice(0,idx+1);
   _mapState.listFeature=null;_mapState.listPool=null;
   mapRender(++_mapSeq);
+}
+
+/* ── 客户资料变更 → 地图自动重定位 ────────────────────────────────────────
+   地图的 _mapState.pool / node.agg 是打开那一刻的快照，光重绘 (mapRenderSide)
+   不会重新解析地址。保存地址后要按当前 allClients 重算各层级聚合，
+   同时保留用户已经下钻到的层级和面包屑（不回到全国）。
+   ───────────────────────────────────────────────────────────────────────── */
+function mapReaggregate(){
+  if(!_mapState||!_mapState.stack.length)return false;
+  var st=_mapState.stack,pool=mapScopeClients(_mapState.scope);
+  _mapState.pool=pool;
+  st[0].pool=pool;
+  st[0].agg=mapAggProv(pool,st[0].geo.features);
+  // 逐级按父层的新 pool 重算：省→重庆按 provOfClient，市/区县按 geoFeatureOfClient
+  for(var i=1;i<st.length;i++){
+    var parent=st[i-1],node=st[i],f=null;
+    for(var j=0;j<parent.geo.features.length;j++){
+      if(parent.geo.features[j].properties.name===node.title){f=parent.geo.features[j];break}
+    }
+    var childPool;
+    if(parent.depth===0){
+      childPool=parent.pool.filter(function(c){return provOfClient(c)===geoProvShort(node.title)});
+    }else{
+      childPool=f?parent.pool.filter(function(c){return geoFeatureOfClient(c,[f])===f}):[];
+    }
+    node.pool=childPool;
+    node.agg=mapAggRegion(childPool,node.geo.features);
+  }
+  // 停在叶子名单页时，名单也要按新地址重算
+  if(_mapState.listFeature){
+    var cur=st[st.length-1],lf=_mapState.listFeature,lfF=null;
+    for(var k=0;k<cur.geo.features.length;k++){
+      if(cur.geo.features[k].properties.name===lf){lfF=cur.geo.features[k];break}
+    }
+    _mapState.listPool=lfF?cur.pool.filter(function(c){return geoFeatureOfClient(c,[lfF])===lfF}):[];
+  }
+  mapRender(++_mapSeq);
+  return true;
+}
+var _mapRefreshTimer=null;
+/** 客户写库成功后调用：地图开着就防抖重算一次（多次保存合并成一次重绘） */
+function refreshMapAfterClientChange(){
+  if(!_mapState)return false;
+  if(_mapRefreshTimer)clearTimeout(_mapRefreshTimer);
+  _mapRefreshTimer=setTimeout(function(){_mapRefreshTimer=null;mapReaggregate()},80);
+  return true;
 }
 
 /* ── 渲染 ───────────────────────────────────────────────────────────────── */
@@ -529,13 +594,17 @@ function mapRenderSide(){
   var unkHtml='';
   if(unk){
     var unkNames='',unkNoAddr=0,unkNoDist=0;
+    // 与地区解析同口径：company_info.reg_address 优先，其次 clients.address
+    function unkAddrOf(c){
+      var a=(typeof clientRegAddrOf==='function')?clientRegAddrOf(c):String((c&&c.address)||'');
+      return String(a||'').trim();
+    }
     for(var u0=0;u0<unk;u0++){
-      var uc=agg.unknown[u0];
-      if(String(uc.address||'').trim())unkNoDist++; else unkNoAddr++;
+      if(unkAddrOf(agg.unknown[u0]))unkNoDist++; else unkNoAddr++;
     }
     var lim=Math.min(unk,60);
     for(var u=0;u<lim;u++){
-      var uca=String(agg.unknown[u].address||'').trim();
+      var uca=unkAddrOf(agg.unknown[u]);
       unkNames+='<div class="cmap-cli" onclick="mapOpenClient(\''+escHtml(agg.unknown[u].id)+'\')"><span class="cmap-cli-nm">'+escHtml(agg.unknown[u].name||'(未命名)')+'</span><span class="cmap-cli-ad">'+escHtml(uca?uca.slice(0,18):'（暂无注册地址）')+'</span></div>';
     }
     if(unk>lim)unkNames+='<div class="cmap-empty">仅列前 '+lim+' 家</div>';

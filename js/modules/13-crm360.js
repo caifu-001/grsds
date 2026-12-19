@@ -1625,6 +1625,8 @@ async function leadToClientProfileRun(l){
           for(var mk in patch)if(mk!=='updated_at')allClients[mi][mk]=patch[mk];
         }
       }
+      // 线索转客户补了地址：地图开着就按新地址重算，不用关掉再打开
+      if(patch.address&&typeof refreshMapAfterClientChange==='function')refreshMapAfterClientChange();
     }
   }else{
     // 客户属性用同一套标签（甲方 + 按单位名称推的细分属性），客户表单里打开就是勾好的
@@ -1682,6 +1684,7 @@ async function leadToClientProfileRun(l){
     (allClients||[]).push({id:cid,name:nm,type:typeJson,address:l.contact_addr||'',projects:'[]',
       industry:ctype,source:payload.source,lifecycle_stage:'prospect',notes:payload.notes,
       created_at:new Date().toISOString(),updated_at:new Date().toISOString()});
+    if(typeof refreshMapAfterClientChange==='function')refreshMapAfterClientChange();
   }
   // 联系人：手机全进 phone、座机全进 landline。
   // 一个人可能挂 2~3 个号（座机连写、手机两个），全都存进去，

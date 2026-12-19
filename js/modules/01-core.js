@@ -668,6 +668,36 @@ function clientRegAddrOf(c){
   return String(c.address||'').trim();
 }
 /**
+ * 表单保存时构造 company_info：
+ *  - 保留企查查补全写入的 reg_address / info_source / info_fetched_at 等键，
+ *    不再用表单里的 4 个字段整列覆盖（以前会把 reg_address 抹掉）；
+ *  - 用户改了「客户地址」就同步写进 reg_address —— 地区解析优先读它，
+ *    地图才能在保存后立刻按新地址重新定位（2026-12-19 用户口径）。
+ */
+function clientCompanyInfoForSave(c,formCi,addr){
+  var ci={},src=(c&&c.company_info);
+  if(typeof src==='string'){try{src=JSON.parse(src||'{}')}catch(e){src=null}}
+  if(src&&typeof src==='object')for(var k in src)if(Object.prototype.hasOwnProperty.call(src,k))ci[k]=src[k];
+  if(formCi&&typeof formCi==='object')for(var k2 in formCi)if(Object.prototype.hasOwnProperty.call(formCi,k2))ci[k2]=formCi[k2];
+  var a=String(addr==null?'':addr).trim();
+  var old=String((c&&c.address)||'').trim();
+  // 地址被改过（含清空）→ 以用户输入为准；没改过但没注册地址 → 顺手补一份
+  if(a!==old||!String(ci.reg_address||'').trim())ci.reg_address=a;
+  return JSON.stringify(ci);
+}
+/** 写库成功后同步内存里的客户行：loadClients 忙/失败时地图也能立刻拿到新地址 */
+function patchClientInMemory(clientId,patch){
+  var n=0;
+  if(!clientId||!patch)return n;
+  var src=(typeof allClients!=='undefined'&&allClients)?allClients:[];
+  for(var i=0;i<src.length;i++){
+    if(!src[i]||String(src[i].id)!==String(clientId))continue;
+    for(var k in patch)if(Object.prototype.hasOwnProperty.call(patch,k))src[i][k]=patch[k];
+    n++;
+  }
+  return n;
+}
+/**
  * 客户三级地区（省 / 市 / 区县）：
  *   1) 手工 province 优先（地址同省就继续解析市/区县）
  *   2) 注册地址能解析出省 → 用它解析市 / 区县

@@ -346,12 +346,22 @@ async function saveClient(){
     }
   }
 
-  // Build company_info from form
+  // Build company_info from form。
+  // 编辑时以库里已有的 company_info 为底：企查查补全的 reg_address / info_source 等不能被抹掉；
+  // 用户改了「客户地址」再同步进 reg_address（clientRegAddrOf 优先读它，地图据此定位）。
   var ci={};
   var v=document.getElementById('ci-legal').value; if(v)ci.legal_person=v;
   v=document.getElementById('ci-credit').value; if(v)ci.credit_code=v;
   v=document.getElementById('ci-capital').value; if(v)ci.reg_capital=v;
   v=document.getElementById('ci-status').value; if(v)ci.reg_status=v;
+  var _editClient=null;
+  if(editId){
+    for(var _ei=0;_ei<allClients.length;_ei++){
+      if(String(allClients[_ei].id)===String(editId)){_editClient=allClients[_ei];break}
+    }
+  }
+  var _addr=document.getElementById('f-address').value.trim();
+  var _ciJson=clientCompanyInfoForSave(_editClient,ci,_addr);
 
   // Build projects array from form（逻辑见 collectProjectEntries，保存与回归测试共用）
   var projectsArr=collectProjectEntries();
@@ -368,7 +378,7 @@ async function saveClient(){
     project:fp,
     company_directory_id:dirId,
     bidding_date:projectsArr.length>0?projectsArr[0].bidding_date:null,
-    address:document.getElementById('f-address').value.trim(),
+    address:_addr,
     notes:document.getElementById('f-notes').value.trim(),
     industry:fIndustry?fIndustry.value:'',
     scale:fScale?fScale.value:'',
@@ -379,7 +389,7 @@ async function saveClient(){
     tags:JSON.stringify(clientTags||[]),
     custom_data:collectClientCustomFields(),
     attachments:JSON.stringify(clientAttachments||[]),
-    company_info:JSON.stringify(ci),
+    company_info:_ciJson,
     contact_count:formContacts.length,
     projects:JSON.stringify(projectsArr),
     updated_at:new Date().toISOString()
@@ -483,8 +493,12 @@ async function saveClient(){
 
   // closeForm 会把 editId 清空，提示文案要用清空前的状态判断，否则编辑保存也会提示「已添加」
   var _wasEdit=!!editId;
+  // 先把新地址同步进内存行：loadClients 若正忙而跳过，地图也不能继续用旧地址定位。
+  patchClientInMemory(clientId,client);
   closeForm();
   loadClients();
+  // 地图若正开着，按新注册地址重算聚合（内部防抖，loadClients 回来后不会重复刷新）
+  if(typeof refreshMapAfterClientChange==='function')refreshMapAfterClientChange();
   if(delFailed)showToast((_wasEdit?'已更新':'已添加')+'，但有 '+delFailed+' 个联系人未能删除（可能无权修改，刷新后仍会存在）','error');
   else showToast(_wasEdit?'已更新':'已添加');
 }

@@ -2891,6 +2891,9 @@ body.dk .tn-brief{background:rgba(255,255,255,.05);color:#A9BCDD}
 .cmap-head-tools select{padding:6px 26px 6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text2);font-size:12px;appearance:none;-webkit-appearance:none;outline:none;cursor:pointer}
 .cmap-x{width:30px;height:30px;border-radius:50%;border:none;background:var(--card);color:var(--text3);font-size:14px;cursor:pointer;transition:all .15s}
 .cmap-x:hover{background:var(--danger-light);color:var(--danger)}
+/* 按最新注册地址重算定位（企查查后台补地址 / 别处改了客户资料后点一下） */
+.cmap-refresh{width:30px;height:30px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text2);font-size:17px;line-height:1;cursor:pointer;transition:all .15s}
+.cmap-refresh:hover{background:var(--primary-light);color:var(--primary)}
 .cmap-crumb{padding:8px 18px;font-size:12px;color:var(--text3);display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border-light)}
 .cmap-crumb a{color:var(--primary);text-decoration:none}
 .cmap-crumb a:hover{text-decoration:underline}
