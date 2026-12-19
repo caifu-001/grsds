@@ -892,7 +892,7 @@ function gsCollect(q, cap){
   // 名称完全匹配/前缀匹配的排前面，否则「重庆市公安局」会被自家分局挤出前 8 条
   var _cc=[];
   for(i=0;i<allClients.length;i++){
-    var _ci=allClients[i],hay=(_ci.name||'')+' '+(_ci.address||'')+' '+(_ci.notes||'')+' '+parseTypes(_ci.type).join(' ');
+    var _ci=allClients[i],hay=(_ci.name||'')+' '+(_ci.address||'')+' '+(_ci.notes||'')+' '+parseTypes(_ci.type).join(' ')+' '+(typeof clientRegionText==='function'?clientRegionText(_ci):'');
     if(searchHit(hay,q))_cc.push(_ci);
   }
   _cc=sortBySearchRank(_cc,q);
@@ -1510,7 +1510,7 @@ function renderList(){
   if(q) list=list.filter(function(c){
     // 项目名 / 中标单位 / 中标人 / 甲方负责人改到「项目标讯」页搜索，
     // 客户页只保留客户自身信息（名称、地址、备注、属性、联系人），不再解析 projects。
-    var arr=[c.name,c.address,c.notes,provOfClient(c)];
+    var arr=[c.name,c.address,c.notes,provOfClient(c),clientRegionText(c)];
     var types=parseTypes(c.type);
     arr=arr.concat(types);
     var contacts=contactsOf(c.id);

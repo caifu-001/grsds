@@ -620,10 +620,12 @@ async function renderClient360Overview(c,orders){
   html+='<div class="c360-card"><div class="c360-card-title">📋 基本信息</div>';
   var _srcRow=(typeof isAiSource==='function'&&isAiSource(c.source))
     ?('🤖 '+h(c.source)+'（自动采集）'):(c.source||'-');
+  var _regTxt=(typeof clientRegionOf==='function')?clientRegionLabel(clientRegionOf(c)):'';
   var rows=[
     ['行业',c.industry||'-'],['规模',c.scale||'-'],['来源',_srcRow],
     ['信用等级',c.credit_rating||'-'],['客户等级',c.grade?c.grade+'级':'-'],
     ['生命周期',stageMap[c.lifecycle_stage||'prospect']||'-'],
+    ['地区',_regTxt||'-'],
     ['地址',c.address||'-'],['备注',c.notes||'-']
   ];
   for(var j=0;j<rows.length;j++)html+='<div class="c360-info-row"><span class="c360-info-label">'+rows[j][0]+'</span><span class="c360-info-value">'+h(rows[j][1])+'</span></div>';

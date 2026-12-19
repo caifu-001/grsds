@@ -408,6 +408,202 @@ function provBadgeHtml(c){
   return '<span class="prov-badge" title="客户归属地区：'+escHtml(p)+'（非重庆）">🌏 '+escHtml(p)+'</span>';
 }
 
+// ==========================================================================
+// 客户「省 / 市 / 区县」三级定位（依据客户注册地址）
+// ---------------------------------------------------------------------------
+// 用户口径（2026-12-19）：客户省市区县定位可以根据客户注册地址准确定位。
+// 字典 data/geo/regions.json（由 .workbuddy/tools/build-region-dict.js 从本地 34 省地理数据生成：
+//   34 省 / 389 地市 / 2814 区县 + 重庆 956 条街道→区县兜底）。
+// 口径与 .workbuddy/tools/region-lib.js 完全一致（门禁 check-client-region.js 逐条比对）：
+//   1) 只从**注册地址**（company_info.reg_address 优先，其次 clients.address）解析，
+//      不拿单位名称猜区县；
+//   2) 省级沿用 provOfText / provOfClient（含防路名误判：「广东西路」≠ 广东）；
+//   3) 省 → 市 → 区县 逐级在字典里匹配，全名命中优先于核心词（「乌鲁木齐」不会顶掉「天山区」）；
+//      - 直辖市：省下直接是区县，city 记为直辖市本身
+//      - 省直辖县级市（仙桃市…）：city=该市，无区县
+//      - 地址没写市（「四川省都江堰市」）：在全省区县里找
+//      - 地址没写省（「黔江」「秀山县」）：直辖市/重庆区县名反推省份
+//      - 重庆只写到街道（「桂阳街道…」）：街道表反查区县
+//   4) 匹配不到的一级保持为空，**绝不猜**；判断不了省返回 null
+// ==========================================================================
+var _geoRegionDict=null,_geoRegionPromise=null;
+function geoRegionLoad(){
+  if(_geoRegionDict)return Promise.resolve(_geoRegionDict);
+  if(_geoRegionPromise)return _geoRegionPromise;
+  _geoRegionPromise=fetch('data/geo/regions.json',{cache:'force-cache'}).then(function(r){
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    return r.text();
+  }).then(function(t){
+    _geoRegionDict=JSON.parse(String(t).replace(/^\uFEFF/,''));
+    return _geoRegionDict;
+  }).catch(function(){
+    _geoRegionPromise=null;   // 允许下次重试
+    return null;
+  });
+  return _geoRegionPromise;
+}
+// 民族名清单（把「石柱土家族自治县」削成「石柱」；长名在前，防「土家族」被切成「家族」）
+var GEO_ETHNIC_ALT='土家|布依|傈僳|哈尼|哈萨克|柯尔克孜|蒙古|维吾尔|达斡尔|鄂温克|鄂伦春|塔吉克|塔塔尔|乌孜别克|俄罗斯|景颇|仡佬|仫佬|毛南|撒拉|东乡|保安|裕固|锡伯|门巴|珞巴|基诺|德昂|阿昌|普米|拉祜|纳西|布朗|独龙|赫哲|高山|朝鲜|满|回|藏|蒙古|壮|苗|侗|瑶|白|傣|彝|羌|黎|畲|水|怒|佤|京|土';
+var GEO_ETHNIC_TAIL_RE=new RegExp('(?:'+GEO_ETHNIC_ALT+')族$');
+/** 去行政后缀 + 民族名：「石柱土家族自治县」→「石柱」，「黔东南苗族侗族自治州」→「黔东南」 */
+function geoRegionCore(name){
+  var s=String(name||'');
+  s=s.replace(/(自治州|自治县|自治旗|地区|矿区|林区|新区|盟|区|县|市|旗)$/,'');
+  var guard=0;
+  while(GEO_ETHNIC_TAIL_RE.test(s)&&guard++<8)s=s.replace(GEO_ETHNIC_TAIL_RE,'');
+  return s;
+}
+/**
+ * 在文本里找行政区名。全名命中整类优先于核心词命中（避免「乌鲁木齐」把「天山区」顶掉）；
+ * 同类里取「命中更完整 → 位置更靠前」（score 越大越优）。items: [[name,code,...]]
+ */
+function geoRegionMatchInText(text,items){
+  var t=String(text||'');
+  if(!t||!items||!items.length)return null;
+  var bestFull=null,bestFullScore=-1,bestCore=null,bestCoreScore=-1;
+  for(var i=0;i<items.length;i++){
+    var it=items[i],nm=it&&it[0];
+    if(!nm)continue;
+    var pos=t.indexOf(nm);
+    while(pos>=0&&geoRoadAt(t,pos,nm.length))pos=t.indexOf(nm,pos+1);
+    if(pos>=0){
+      var score=nm.length*1000-pos;
+      if(score>bestFullScore){bestFullScore=score;bestFull=it;}
+      continue;
+    }
+    var core=geoRegionCore(nm);
+    if(core.length>=2&&core!==nm){
+      var p2=t.indexOf(core);
+      while(p2>=0&&geoRoadAt(t,p2,core.length))p2=t.indexOf(core,p2+1);
+      if(p2>=0){
+        var sc2=core.length*1000-p2;
+        if(sc2>bestCoreScore){bestCoreScore=sc2;bestCore=it;}
+      }
+    }
+  }
+  return bestFull||bestCore;
+}
+/** 重庆街道/镇/乡 → 区县（「桂阳街道南阳西路10号」这种地址只写到街道时兜底） */
+function geoRegionStreetDistrict(text,streets){
+  if(!streets)return '';
+  var t=String(text||''),re=/(街道|镇|乡)/g,m;
+  while((m=re.exec(t))){
+    var end=m.index,sfx=m[1];
+    for(var len=4;len>=2;len--){
+      var nm=t.slice(end-len,end)+sfx;
+      if(nm.length>sfx.length&&streets[nm])return streets[nm];
+    }
+  }
+  return '';
+}
+/** 已定省份后，在该省字典里解析市 / 区县 */
+function geoRegionInProvince(prov,text,dict){
+  var raw=String(text||'').replace(/[\s　]+/g,'');
+  var out={prov:provNorm(prov.n)||prov.n,city:'',district:'',provCode:prov.c,cityCode:0,distCode:0};
+  if(prov.m===1){
+    out.city=prov.n;
+    var d=geoRegionMatchInText(raw,prov.ds||[]);
+    if(!d&&prov.c===500000&&dict&&dict.s){
+      var dn=geoRegionStreetDistrict(raw,dict.s);
+      var hit='';
+      for(var k=0;k<(prov.ds||[]).length;k++)if(prov.ds[k][0]===dn){hit=prov.ds[k];break}
+      if(hit)d=hit;
+    }
+    if(d){out.district=d[0];out.distCode=d[1];}
+    return out;
+  }
+  var c=geoRegionMatchInText(raw,prov.cs||[]);
+  if(c){
+    out.city=c[0];out.cityCode=c[1];
+    if(c[2]&&c[2].length){
+      var d2=geoRegionMatchInText(raw,c[2]);
+      if(d2){out.district=d2[0];out.distCode=d2[1];}
+    }
+    return out;
+  }
+  // 没写市：在全省区县里找
+  var all=[];
+  for(var ci=0;ci<(prov.cs||[]).length;ci++){
+    var cc=prov.cs[ci];
+    for(var di=0;di<(cc[2]||[]).length;di++)all.push([cc[2][di][0],cc[2][di][1],cc[0],cc[1]]);
+  }
+  var d3=geoRegionMatchInText(raw,all);
+  if(d3){out.district=d3[0];out.distCode=d3[1];out.city=d3[2];out.cityCode=d3[3];}
+  return out;
+}
+/** 注册地址 → 省 / 市 / 区县（判断不了省返回 null） */
+function geoRegionOfAddress(addr,dict){
+  if(!dict){dict=_geoRegionDict;}
+  if(!dict)return null;
+  var raw=String(addr==null?'':addr).replace(/[\s　]+/g,'');
+  if(!raw)return null;
+  var prov=null,short=provOfText(raw);
+  if(short){
+    for(var i=0;i<(dict.p||[]).length;i++)if(provNorm(dict.p[i].n)===short){prov=dict.p[i];break}
+  }
+  var inferred=null;
+  if(!prov){
+    // 没写省名：直辖市下的区县名（「黔江」「秀山县」）——只在唯一命中时反推
+    var hits=[];
+    for(var j=0;j<(dict.p||[]).length;j++){
+      var p=dict.p[j];
+      if(p.m!==1)continue;
+      var d=geoRegionMatchInText(raw,p.ds||[]);
+      if(d)hits.push({p:p,d:d});
+    }
+    if(hits.length===1){prov=hits[0].p;inferred=hits[0].d;}
+  }
+  if(!prov)return null;
+  if(prov.m===1&&inferred)return {prov:provNorm(prov.n)||prov.n,city:prov.n,district:inferred[0],provCode:prov.c,cityCode:0,distCode:inferred[1]};
+  return geoRegionInProvince(prov,raw,dict);
+}
+/** 客户的注册地址：优先 company_info.reg_address，其次 clients.address */
+function clientRegAddrOf(c){
+  if(!c)return '';
+  var ci=c.company_info;
+  if(typeof ci==='string'){try{ci=JSON.parse(ci||'{}')}catch(e){ci=null}}
+  var ra=(ci&&typeof ci==='object')?String(ci.reg_address||'').trim():'';
+  if(ra)return ra;
+  return String(c.address||'').trim();
+}
+/**
+ * 客户三级地区（省 / 市 / 区县）：
+ *   1) 手工 province 优先（地址同省就继续解析市/区县）
+ *   2) 注册地址能解析出省 → 用它解析市 / 区县
+ *   3) 地址没写省（「桂阳街道…」「学府大道66号」）→ provOfClient 判省（名称 / 重庆区县名兜底），
+ *      再在该省字典里解析（重庆含街道兜底）
+ * 字典还没加载好或判断不了省 → 返回 null
+ */
+function clientRegionOf(c){
+  if(!c)return null;
+  var dict=_geoRegionDict;
+  if(!dict)return null;
+  var addr=clientRegAddrOf(c);
+  var manual=provNorm(c.province);
+  if(manual){
+    for(var i=0;i<(dict.p||[]).length;i++)if(provNorm(dict.p[i].n)===manual)return geoRegionInProvince(dict.p[i],addr,dict);
+  }
+  if(addr){
+    var r=geoRegionOfAddress(addr,dict);
+    if(r)return r;
+  }
+  var pv=provOfClient(c);
+  if(!pv)return null;
+  for(var j=0;j<(dict.p||[]).length;j++)if(provNorm(dict.p[j].n)===pv)return geoRegionInProvince(dict.p[j],addr,dict);
+  return null;
+}
+/** 展示文案：直辖市「重庆 · 渝北区」；普通省「四川 · 成都市 · 武侯区」；只到市「湖北 · 仙桃市」 */
+function clientRegionLabel(r){
+  if(!r)return '';
+  var muni=(r.prov==='重庆'||r.prov==='北京'||r.prov==='天津'||r.prov==='上海');
+  var out=[];
+  if(muni){if(r.prov)out.push(r.prov);if(r.district)out.push(r.district);}
+  else{if(r.prov)out.push(r.prov);if(r.city)out.push(r.city);if(r.district)out.push(r.district);}
+  return out.join(' · ');
+}
+/** 客户地区文案（解析不了返回 ''） */
+function clientRegionText(c){return clientRegionLabel(clientRegionOf(c))}
+
 // 客户名搜索：只按名称命中，完全匹配优先；limit 用于下拉候选（传 8）
 function searchClientsByName(kw,limit){
   var q=searchNorm(kw);
@@ -422,3 +618,10 @@ function searchClientsByName(kw,limit){
   out=sortBySearchRank(out,q);
   return (limit&&out.length>limit)?out.slice(0,limit):out;
 }
+
+
+// 省市区县字典预加载（不阻断首屏；网络/本地 file:// 拿不到时静默失败，用到时再重试）
+(function(){
+  if(typeof window==='undefined'||typeof fetch!=='function')return;
+  try{setTimeout(function(){geoRegionLoad()},0)}catch(e){}
+})();

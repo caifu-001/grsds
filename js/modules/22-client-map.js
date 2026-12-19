@@ -5,8 +5,9 @@
 //
 // 口径（与「归属地区」筛选保持一致，别再另造一套）：
 //   · 省级：01-core 的 provOfClient()（手工 province > 地址 > 名称 > 重庆区县名）
-//   · 地市 / 区县：拿地图自身的 feature 名称去匹配客户「地址 + 名称」，不另建城市词典
-//     —— 名称与地图完全同源，ECharts 不会出现「有数据却没染色」的错位
+//   · 地市 / 区县：优先用「注册地址解析的省市区县」精确对齐 feature 名（01-core · clientRegionOf，
+//     用户口径 2026-12-19）；解析不出再拿地图 feature 名称匹配客户「地址 + 名称」兜底，
+//     只写到重庆街道的按街道表反查区县；名称与地图同源，ECharts 不会出现「有数据却没染色」的错位
 //   · 匹配不到的不硬塞进某个区县，单列「未定位」，排行里可展开名单
 //   · 数据范围默认跟随客户页当前筛选结果（_clientFiltered），可切「全部客户」
 //
@@ -103,7 +104,26 @@ function mapAggProv(pool, features){
   }
   return {counts:counts,unknown:unknown,byProv:true};
 }
-/** 地市/区县聚合：按 feature 名称匹配地址+名称；只写到街道的再按街道表反查区县 */
+/**
+ * 客户归属的 feature：优先用「注册地址解析出的省市区县」精确对齐（01-core · clientRegionOf，
+ * 用户口径 2026-12-19「客户省市区县定位可以根据客户注册地址准确定位」），
+ * 解析不出区县/市再退回「地址+名称」文本匹配 geoMatchFeature（老口径兜底）。
+ * 注意：注册地址已经定位到区县时，**不能再拿名称兜底**去认别的区县
+ * （「重庆市渝北区某单位」注册地址在沙坪坝区，就不能因为名字带渝北区又被算进渝北区）。
+ */
+function geoFeatureOfClient(c, features){
+  if(!c||!features||!features.length)return null;
+  var rg=(typeof clientRegionOf==='function')?clientRegionOf(c):null;
+  if(rg){
+    for(var i=0;i<features.length;i++){
+      var nm=features[i]&&features[i].properties&&features[i].properties.name;
+      if(nm&&(nm===rg.district||nm===rg.city))return features[i];
+    }
+    if(rg.district)return null;   // 定位到区县了，当前这组 feature 里没有它 → 不认
+  }
+  return geoMatchFeature(geoTextOf(c),features);
+}
+/** 地市/区县聚合：注册地址解析的区县优先，其次按 feature 名称匹配地址+名称；只写到街道的再按街道表反查区县 */
 function mapAggRegion(pool, features){
   var counts={},unknown=[],has={};
   for(var i=0;i<features.length;i++){
@@ -112,7 +132,7 @@ function mapAggRegion(pool, features){
   }
   for(var j=0;j<pool.length;j++){
     var c=pool[j],txt=geoTextOf(c);
-    var f=geoMatchFeature(txt,features);
+    var f=geoFeatureOfClient(c,features);
     var hit=f?f.properties.name:'';
     if(!hit){
       // 「高唐街道广东西路168号」这种没写区县的，用街道/镇/乡反推（重名的不猜）
@@ -329,7 +349,7 @@ async function mapReset(scope){
   _mapState={scope:scope,pool:pool,stack:[],listFeature:null,listPool:null,chart:null,loading:true};
   mapRenderCrumb();mapRenderSide();
   try{
-    var both=await Promise.all([mapLoadGeo(100000),mapLoadIndex()]);
+    var both=await Promise.all([mapLoadGeo(100000),mapLoadIndex(),geoRegionLoad()]);
     var geo=both[0];
     if(seq!==_mapSeq||!_mapState)return;
     _mapState.stack.push({adcode:100000,geo:geo,pool:pool,agg:mapAggProv(pool,geo.features),depth:0,title:'全国'});
@@ -362,13 +382,15 @@ async function mapDrill(name){
   }
   if(!f)return;
   var adcode=f.properties.adcode;
+  // 字典还没加载好才等（已加载时保持同步路径：叶子级点开要能立刻出名单）
+  if(!_geoRegionDict&&typeof geoRegionLoad==='function')await geoRegionLoad();
   var pool;
   if(node.depth===0){
     // 从全国下钻：按省份归属过滤（与客户页地区筛选同口径）
     var short=geoProvShort(name);
     pool=node.pool.filter(function(c){return provOfClient(c)===short});
   }else{
-    pool=node.pool.filter(function(c){return geoMatchFeature(geoTextOf(c),[f])});
+    pool=node.pool.filter(function(c){return geoFeatureOfClient(c,[f])===f});
   }
   // 清单在 mapReset 里已加载好，这里同步判断即可（叶子路径不能变异步）
   var hasChild=mapHasChild(adcode,node.depth)&&Number(f.properties.childrenNum)>0;
