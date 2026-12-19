@@ -413,7 +413,7 @@ function provBadgeHtml(c){
 // ---------------------------------------------------------------------------
 // 用户口径（2026-12-19）：客户省市区县定位可以根据客户注册地址准确定位。
 // 字典 data/geo/regions.json（由 .workbuddy/tools/build-region-dict.js 从本地 34 省地理数据生成：
-//   34 省 / 389 地市 / 2814 区县 + 重庆 956 条街道→区县兜底）。
+//   34 省 / 389 地市 / 2813 区县 + 重庆 958 条街道→区县兜底；2025 重庆撤江北/渝北设两江新区）。
 // 口径与 .workbuddy/tools/region-lib.js 完全一致（门禁 check-client-region.js 逐条比对）：
 //   1) 只从**注册地址**（company_info.reg_address 优先，其次 clients.address）解析，
 //      不拿单位名称猜区县；
@@ -427,12 +427,14 @@ function provBadgeHtml(c){
 //   4) 匹配不到的一级保持为空，**绝不猜**；判断不了省返回 null
 // ==========================================================================
 var _geoRegionDict=null,_geoRegionPromise=null;
+// 区划数据变更后要换版本号（fetch 带 force-cache，否则老用户浏览器会一直用旧区县表）
+var GEO_DATA_V='20261219cq500157';
 function geoRegionLoad(){
   if(_geoRegionDict)return Promise.resolve(_geoRegionDict);
   if(_geoRegionPromise)return _geoRegionPromise;
   _geoRegionPromise=Promise.all([
-    fetch('data/geo/regions.json',{cache:'force-cache'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.text()}),
-    fetch('data/geo/cq-roads.json',{cache:'force-cache'}).then(function(r){return r.ok?r.text():'{"r":{},"p":{}}'}).catch(function(){return '{"r":{},"p":{}}'})
+    fetch('data/geo/regions.json?v='+GEO_DATA_V,{cache:'force-cache'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.text()}),
+    fetch('data/geo/cq-roads.json?v='+GEO_DATA_V,{cache:'force-cache'}).then(function(r){return r.ok?r.text():'{"r":{},"p":{}}'}).catch(function(){return '{"r":{},"p":{}}'})
   ]).then(function(arr){
     _geoRegionDict=JSON.parse(String(arr[0]).replace(/^\uFEFF/,''));
     try{_geoRoads=JSON.parse(String(arr[1]).replace(/^\uFEFF/,''))||{r:{},p:{}}}catch(e){_geoRoads={r:{},p:{}}}
@@ -498,10 +500,12 @@ function geoRegionStreetDistrict(text,streets){
   }
   return '';
 }
-/** 重庆功能区 → 所属正式行政区（万盛经开区属綦江区、双桥经开区属大足区） */
+/** 重庆功能区/已撤区县 → 所属正式行政区（万盛→綦江、双桥→大足、老江北/渝北→两江新区） */
 var GEO_CQ_ZONE_ALIAS=[
   ['万盛经济技术开发区','綦江区'],['万盛经开区','綦江区'],['万盛区','綦江区'],['万盛','綦江区'],
-  ['双桥经济技术开发区','大足区'],['双桥经开区','大足区'],['双桥区','大足区'],['双桥','大足区']
+  ['双桥经济技术开发区','大足区'],['双桥经开区','大足区'],['双桥区','大足区'],['双桥','大足区'],
+  // 2025 区划调整：江北区/渝北区已撤销，历史地址仍按两江新区归集
+  ['江北区','两江新区'],['渝北区','两江新区']
 ];
 function geoRegionZoneDistrict(text){
   var t=String(text||'').replace(/[\s　]+/g,'');
@@ -575,6 +579,15 @@ function geoRegionApplyFallbacks(r,c,dict){
     if(rd){
       r.district=rd;
       for(var k=0;k<(prov.ds||[]).length;k++)if(prov.ds[k][0]===rd){r.distCode=prov.ds[k][1];break}
+      return r;
+    }
+  }
+  // 名称里带着已撤区县（老「渝北区/江北区」）也按新区归集
+  if(r.prov==='重庆'&&c.name){
+    var zn=geoRegionZoneDistrict(c.name);
+    if(zn){
+      r.district=zn;
+      for(var zi=0;zi<(prov.ds||[]).length;zi++)if(prov.ds[zi][0]===zn){r.distCode=prov.ds[zi][1];break}
       return r;
     }
   }
@@ -723,7 +736,7 @@ function clientRegionOf(c){
   for(var j=0;j<(dict.p||[]).length;j++)if(provNorm(dict.p[j].n)===pv)return geoRegionApplyFallbacks(geoRegionInProvince(dict.p[j],addr,dict),c,dict);
   return null;
 }
-/** 展示文案：直辖市「重庆 · 渝北区」；普通省「四川 · 成都市 · 武侯区」；只到市「湖北 · 仙桃市」 */
+/** 展示文案：直辖市「重庆 · 两江新区」；普通省「四川 · 成都市 · 武侯区」；只到市「湖北 · 仙桃市」 */
 function clientRegionLabel(r){
   if(!r)return '';
   var muni=(r.prov==='重庆'||r.prov==='北京'||r.prov==='天津'||r.prov==='上海');

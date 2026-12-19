@@ -12,7 +12,7 @@
 //   · 数据范围默认跟随客户页当前筛选结果（_clientFiltered），可切「全部客户」
 //
 // 数据与性能：
-//   · data/geo/china.json（34 省）+ data/geo/500000_full.json（重庆 38 区县）走本地同源
+//   · data/geo/china.json（34 省）+ data/geo/500000_full.json（重庆 37 区县，含 2025 新设两江新区）走本地同源
 //   · 其他省份下钻时才从阿里 DataV 拉 {adcode}_full.json，只在内存缓存（不写 localStorage，
 //     避免配额被几个省份塞满）
 //   · ECharts 懒加载：打开面板才拉，CDN 失败降级为排行表，不影响客户页首屏那 4 秒
@@ -20,6 +20,8 @@
 
 var MAP_GEO_LOCAL='data/geo/';
 var MAP_GEO_REMOTE='https://geo.datav.aliyun.com/areas_v3/bound/';
+// 本地 geojson 也带 force-cache：区划数据更新后必须换版本号，否则用户看到的还是旧边界
+var MAP_GEO_V='20261219cq500157';
 // ECharts 5.5.1：本地 vendor 优先（秒开、不依赖外网），CDN 仅作兜底
 var MAP_ECHARTS_CDN=[
   'js/vendor/echarts.min.js',
@@ -73,7 +75,7 @@ function geoFeatureArea(f){
 /**
  * 在一组 feature 里找出文本命中的那个地区。
  * 先比全名（「荣昌区」），再比去后缀的核心词（「荣昌」）；取命中名字最长的，
- * 避免「江北」这种短词把「江北区」抢走。命中不了返回 null，绝不猜。
+ * 避免「江北」这类短词把「江北区」抢走（老区县已撤，仅作历史名称识别）。命中不了返回 null，绝不猜。
  */
 function geoMatchFeature(text, features){
   if(!text||!features||!features.length)return null;
@@ -110,7 +112,7 @@ function mapAggProv(pool, features){
  * 用户口径 2026-12-19「客户省市区县定位可以根据客户注册地址准确定位」），
  * 解析不出区县/市再退回「地址+名称」文本匹配 geoMatchFeature（老口径兜底）。
  * 注意：注册地址已经定位到区县时，**不能再拿名称兜底**去认别的区县
- * （「重庆市渝北区某单位」注册地址在沙坪坝区，就不能因为名字带渝北区又被算进渝北区）。
+ * （「重庆市渝北区某单位」注册地址在沙坪坝区，就不能因为名字带老渝北又被算进两江新区）。
  */
 function geoFeatureOfClient(c, features){
   if(!c||!features||!features.length)return null;
@@ -149,6 +151,7 @@ function mapAggRegion(pool, features){
 /* ── 数据加载 ───────────────────────────────────────────────────────────── */
 
 function mapFetchJSON(url){
+  if(url.indexOf('data/geo/')===0&&url.indexOf('?')<0)url+='?v='+MAP_GEO_V;
   return fetch(url,{cache:'force-cache'}).then(function(r){
     if(!r.ok)throw new Error('HTTP '+r.status);
     return r.text();
