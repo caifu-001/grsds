@@ -528,12 +528,22 @@ function mapRenderSide(){
   var unk=agg.unknown?agg.unknown.length:0;
   var unkHtml='';
   if(unk){
-    var unkNames='';
+    var unkNames='',unkNoAddr=0,unkNoDist=0;
+    for(var u0=0;u0<unk;u0++){
+      var uc=agg.unknown[u0];
+      if(String(uc.address||'').trim())unkNoDist++; else unkNoAddr++;
+    }
     var lim=Math.min(unk,60);
-    for(var u=0;u<lim;u++)unkNames+='<div class="cmap-cli" onclick="mapOpenClient(\''+escHtml(agg.unknown[u].id)+'\')"><span class="cmap-cli-nm">'+escHtml(agg.unknown[u].name||'(未命名)')+'</span><span class="cmap-cli-ad">'+escHtml((agg.unknown[u].address||'').slice(0,18))+'</span></div>';
+    for(var u=0;u<lim;u++){
+      var uca=String(agg.unknown[u].address||'').trim();
+      unkNames+='<div class="cmap-cli" onclick="mapOpenClient(\''+escHtml(agg.unknown[u].id)+'\')"><span class="cmap-cli-nm">'+escHtml(agg.unknown[u].name||'(未命名)')+'</span><span class="cmap-cli-ad">'+escHtml(uca?uca.slice(0,18):'（暂无注册地址）')+'</span></div>';
+    }
     if(unk>lim)unkNames+='<div class="cmap-empty">仅列前 '+lim+' 家</div>';
+    var unkDetail=unkNoAddr?'，其中 '+unkNoAddr+' 家暂无注册地址（待补全工商信息）':'';
+    if(unkNoDist)unkDetail+=(unkDetail?'；':'，其中 ')+unkNoDist+' 家地址未写区县';
     unkHtml='<div class="cmap-unk"><div class="cmap-unk-head" onclick="mapToggleUnknown()">'
-      +'⚠️ 未定位 '+unk+' 家 <em id="cmap-unk-tip">（点开看名单）</em></div>'
+      +'⚠️ 未定位 '+unk+' 家<em style="font-weight:400">'+unkDetail+'</em>'
+      +'<em id="cmap-unk-tip">（点开看名单）</em></div>'
       +'<div class="cmap-unk-body hidden" id="cmap-unk-body">'+unkNames+'</div></div>';
   }
   el.innerHTML='<div class="cmap-side-head"><span>地区排行</span>'

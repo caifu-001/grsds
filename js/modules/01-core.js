@@ -430,11 +430,12 @@ var _geoRegionDict=null,_geoRegionPromise=null;
 function geoRegionLoad(){
   if(_geoRegionDict)return Promise.resolve(_geoRegionDict);
   if(_geoRegionPromise)return _geoRegionPromise;
-  _geoRegionPromise=fetch('data/geo/regions.json',{cache:'force-cache'}).then(function(r){
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    return r.text();
-  }).then(function(t){
-    _geoRegionDict=JSON.parse(String(t).replace(/^\uFEFF/,''));
+  _geoRegionPromise=Promise.all([
+    fetch('data/geo/regions.json',{cache:'force-cache'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.text()}),
+    fetch('data/geo/cq-roads.json',{cache:'force-cache'}).then(function(r){return r.ok?r.text():'{"r":{},"p":{}}'}).catch(function(){return '{"r":{},"p":{}}'})
+  ]).then(function(arr){
+    _geoRegionDict=JSON.parse(String(arr[0]).replace(/^\uFEFF/,''));
+    try{_geoRoads=JSON.parse(String(arr[1]).replace(/^\uFEFF/,''))||{r:{},p:{}}}catch(e){_geoRoads={r:{},p:{}}}
     return _geoRegionDict;
   }).catch(function(){
     _geoRegionPromise=null;   // 允许下次重试
@@ -442,6 +443,7 @@ function geoRegionLoad(){
   });
   return _geoRegionPromise;
 }
+var _geoRoads=null;
 // 民族名清单（把「石柱土家族自治县」削成「石柱」；长名在前，防「土家族」被切成「家族」）
 var GEO_ETHNIC_ALT='土家|布依|傈僳|哈尼|哈萨克|柯尔克孜|蒙古|维吾尔|达斡尔|鄂温克|鄂伦春|塔吉克|塔塔尔|乌孜别克|俄罗斯|景颇|仡佬|仫佬|毛南|撒拉|东乡|保安|裕固|锡伯|门巴|珞巴|基诺|德昂|阿昌|普米|拉祜|纳西|布朗|独龙|赫哲|高山|朝鲜|满|回|藏|蒙古|壮|苗|侗|瑶|白|傣|彝|羌|黎|畲|水|怒|佤|京|土';
 var GEO_ETHNIC_TAIL_RE=new RegExp('(?:'+GEO_ETHNIC_ALT+')族$');
@@ -496,6 +498,101 @@ function geoRegionStreetDistrict(text,streets){
   }
   return '';
 }
+/** 重庆功能区 → 所属正式行政区（万盛经开区属綦江区、双桥经开区属大足区） */
+var GEO_CQ_ZONE_ALIAS=[
+  ['万盛经济技术开发区','綦江区'],['万盛经开区','綦江区'],['万盛区','綦江区'],['万盛','綦江区'],
+  ['双桥经济技术开发区','大足区'],['双桥经开区','大足区'],['双桥区','大足区'],['双桥','大足区']
+];
+function geoRegionZoneDistrict(text){
+  var t=String(text||'').replace(/[\s　]+/g,'');
+  for(var i=0;i<GEO_CQ_ZONE_ALIAS.length;i++)if(t.indexOf(GEO_CQ_ZONE_ALIAS[i][0])>=0)return GEO_CQ_ZONE_ALIAS[i][1];
+  return '';
+}
+/** 客户名称里明确写出的区县（仅在注册地址解析不出区县时兜底；全名优先于核心词，「[原江北]」这类标注不算） */
+function geoRegionDistrictInName(name,ds){
+  var n=String(name||'').replace(/[\s　]+/g,'');
+  if(!n||!ds||!ds.length)return null;
+  var bestFull=null,bl=0;
+  for(var i=0;i<ds.length;i++){
+    var nm=ds[i][0];
+    if(nm&&n.indexOf(nm)>=0&&nm.length>bl){bestFull=ds[i];bl=nm.length}
+  }
+  if(bestFull)return bestFull;
+  var best=null,bcore=0;
+  for(var j=0;j<ds.length;j++){
+    var core=geoRegionCore(ds[j][0]);
+    if(core.length<2||core===ds[j][0])continue;
+    var pos=n.indexOf(core);
+    while(pos>=0){
+      var prev=n.slice(Math.max(0,pos-2),pos);
+      if(!/[原\[（(]/.test(prev)&&core.length>bcore){best=ds[j];bcore=core.length}
+      pos=n.indexOf(core,pos+1);
+    }
+  }
+  return best;
+}
+/** 地址里的道路名候选（长的在前）：路名前 2~4 个汉字，遇行政/路段后缀停 */
+function geoRoadTokensOf(raw){
+  var t=String(raw||'').replace(/[\s　]+/g,''),set={},out=[];
+  var re=/(大道|大街|正街|支路|路|街|巷)/g,m;
+  while((m=re.exec(t))){
+    var sfx=m[1],end=m.index,chars='',i=end-1;
+    while(i>=0&&chars.length<4){
+      var ch=t[i];
+      if(!/[\u4e00-\u9fa5]/.test(ch))break;
+      if(/[省市区县镇乡街道路巷号]/.test(ch))break;
+      chars=ch+chars;i--;
+    }
+    for(var len=Math.min(chars.length,4);len>=2;len--){
+      var tok=chars.slice(chars.length-len)+sfx;
+      if(!set[tok]){set[tok]=1;out.push(tok)}
+    }
+  }
+  return out.sort(function(a,b){return b.length-a.length});
+}
+/** 注册地址只写到路名/地标时，按 data/geo/cq-roads.json 的「道路/地标 → 区县」定位 */
+function geoRegionRoadDistrict(text){
+  var t=String(text||'').replace(/[\s　]+/g,'');
+  if(!t||!_geoRoads)return '';
+  var pl=_geoRoads.p||{},r=_geoRoads.r||{},k;
+  for(k in pl)if(Object.prototype.hasOwnProperty.call(pl,k)&&t.indexOf(k)>=0)return pl[k];
+  var toks=geoRoadTokensOf(t);
+  for(var i=0;i<toks.length;i++)if(r[toks[i]])return r[toks[i]];
+  return '';
+}
+/**
+ * 注册地址本身解析不出区县时的兜底（只补 district，不改省/市）：
+ *   1) 重庆：用注册地址里的道路名/地标查 cq-roads.json（地址自带的信息优先）
+ *   2) 单位名称里明确写出的区县（「重庆市铜梁区人民医院」→ 铜梁区）
+ */
+function geoRegionApplyFallbacks(r,c,dict){
+  if(!r||r.district||!c)return r;
+  var prov=null,ps=dict&&dict.p||[];
+  for(var i=0;i<ps.length;i++){if(provNorm(ps[i].n)===r.prov||ps[i].n===r.prov){prov=ps[i];break}}
+  if(!prov)return r;
+  if(r.prov==='重庆'){
+    var rd=geoRegionRoadDistrict(clientRegAddrOf(c));
+    if(rd){
+      r.district=rd;
+      for(var k=0;k<(prov.ds||[]).length;k++)if(prov.ds[k][0]===rd){r.distCode=prov.ds[k][1];break}
+      return r;
+    }
+  }
+  var scope=null;
+  if(prov.m===1)scope=prov.ds||[];
+  else if(r.cityCode){
+    for(var ci=0;ci<(prov.cs||[]).length;ci++)if(prov.cs[ci][1]===r.cityCode){scope=prov.cs[ci][2]||[];break}
+  }
+  var hit=scope?geoRegionDistrictInName(c.name,scope):null;
+  if(!hit&&prov.m!==1){
+    var all=[];
+    for(var a=0;a<(prov.cs||[]).length;a++)for(var b=0;b<(prov.cs[a][2]||[]).length;b++)all.push([prov.cs[a][2][b][0],prov.cs[a][2][b][1],prov.cs[a][0],prov.cs[a][1]]);
+    var h=geoRegionDistrictInName(c.name,all);
+    if(h){hit=h;r.city=h[2];r.cityCode=h[3]}
+  }
+  if(hit){r.district=hit[0];r.distCode=hit[1]||0}
+  return r;
+}
 /** 已定省份后，在该省字典里解析市 / 区县 */
 function geoRegionInProvince(prov,text,dict){
   var raw=String(text||'').replace(/[\s　]+/g,'');
@@ -508,6 +605,10 @@ function geoRegionInProvince(prov,text,dict){
       var hit='';
       for(var k=0;k<(prov.ds||[]).length;k++)if(prov.ds[k][0]===dn){hit=prov.ds[k];break}
       if(hit)d=hit;
+    }
+    if(!d&&prov.c===500000){
+      var zn=geoRegionZoneDistrict(raw);
+      if(zn){for(var z=0;z<(prov.ds||[]).length;z++)if(prov.ds[z][0]===zn){d=prov.ds[z];break}}
     }
     if(d){out.district=d[0];out.distCode=d[1];}
     return out;
@@ -581,15 +682,15 @@ function clientRegionOf(c){
   var addr=clientRegAddrOf(c);
   var manual=provNorm(c.province);
   if(manual){
-    for(var i=0;i<(dict.p||[]).length;i++)if(provNorm(dict.p[i].n)===manual)return geoRegionInProvince(dict.p[i],addr,dict);
+    for(var i=0;i<(dict.p||[]).length;i++)if(provNorm(dict.p[i].n)===manual)return geoRegionApplyFallbacks(geoRegionInProvince(dict.p[i],addr,dict),c,dict);
   }
   if(addr){
     var r=geoRegionOfAddress(addr,dict);
-    if(r)return r;
+    if(r)return geoRegionApplyFallbacks(r,c,dict);
   }
   var pv=provOfClient(c);
   if(!pv)return null;
-  for(var j=0;j<(dict.p||[]).length;j++)if(provNorm(dict.p[j].n)===pv)return geoRegionInProvince(dict.p[j],addr,dict);
+  for(var j=0;j<(dict.p||[]).length;j++)if(provNorm(dict.p[j].n)===pv)return geoRegionApplyFallbacks(geoRegionInProvince(dict.p[j],addr,dict),c,dict);
   return null;
 }
 /** 展示文案：直辖市「重庆 · 渝北区」；普通省「四川 · 成都市 · 武侯区」；只到市「湖北 · 仙桃市」 */
