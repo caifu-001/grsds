@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👔</text></svg>">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-<link rel="stylesheet" href="css/app.css?v=abe0058e">
+<link rel="stylesheet" href="css/app.css?v=2151b990">
 
 <!-- 百度地图改为按需加载（见 js/app_v2.js 的 ensureBaiduMap），避免首屏同步阻塞 -->
 </head>
@@ -91,7 +91,7 @@
 <div id="main-screen" class="hidden">
  <div class="topbar">
   <span id="topbar-title">客户管理</span>
-  <div class="topbar-tabs" role="navigation" aria-label="主导航">
+  <div class="topbar-tabs" id="topbar-tabs" role="navigation" aria-label="主导航">
    <button class="topbar-tab active" id="tab-analytics" onclick="switchTab('analytics')">总览</button>
    <button class="topbar-tab" id="tab-clients" onclick="switchTab('clients')">客户</button>
    <button class="topbar-tab" id="tab-tenders" onclick="switchTab('tenders')">项目标讯</button>
@@ -127,6 +127,10 @@
    <button class="topbar-btn" id="btn-more" onclick="toggleMoreMenu()" title="更多" aria-label="更多功能">☰</button>
   </div>
  
+  <div class="crm-mode-switch" id="crm-mode-switch" role="group" aria-label="CRM 模式切换" title="在项目模式与 ToC 个人客户模式之间切换">
+   <button type="button" class="crm-mode-btn active" id="mode-btn-project" onclick="setCrmMode('project')">🏢 项目模式</button>
+   <button type="button" class="crm-mode-btn" id="mode-btn-toc" onclick="setCrmMode('toc')">👤 ToC模式</button>
+  </div>
   <div class="topbar-company" style="padding-right:12px">
     <button id="current-company-badge" onclick="showCompanySelector(allMyCompanies)" style="background:var(--primary);color:#fff;border:none;border-radius:6px;padding:4px 12px;font-size:13px;cursor:pointer;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="切换公司" aria-label="切换公司">...</button>
     <button id="btn-members" onclick="toggleMemberPanel()" style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:13px;cursor:pointer" title="成员管理" aria-label="成员管理">👥</button>
@@ -151,6 +155,30 @@
   <div id="member-list" style="padding:0"></div>
 </div>
 </div>
+ <!-- ===== ToC 模式：个人客户 CRM（与项目模式数据隔离） ===== -->
+ <div id="toc-screen" class="hidden">
+  <div class="toc-tabs">
+   <button class="toc-tab active" id="toc-tab-customers" onclick="tocSwitchTab('customers')">👥 个人客户</button>
+   <button class="toc-tab" id="toc-tab-rules" onclick="tocSwitchTab('rules')">📐 评分标准</button>
+   <span class="toc-mode-hint">ToC 模式 · 个人客户评分管理</span>
+  </div>
+  <div id="toc-panel-customers">
+   <div class="toolbar toc-toolbar">
+    <div class="search-wrap"><input id="toc-search" placeholder="搜索姓名 / 手机号 / 微信 / 备注..." oninput="tocOnSearch()"></div>
+    <select id="toc-grade-filter" onchange="tocRender()" title="按评分等级筛选"><option value="all">全部等级</option><option value="A级">A级</option><option value="B级">B级</option><option value="C级">C级</option><option value="D级">D级</option></select>
+    <select id="toc-source-filter" onchange="tocRender()" title="按名单来源筛选"><option value="all">全部来源</option></select>
+    <select id="toc-industry-filter" onchange="tocRender()" title="按行业筛选"><option value="all">全部行业</option></select>
+    <select id="toc-career-filter" onchange="tocRender()" title="按职业背景筛选"><option value="all">全部职业背景</option></select>
+    <select id="toc-sort" onchange="tocRender()" title="排序方式"><option value="score">评分从高到低</option><option value="updated">最近修改</option><option value="created">最近创建</option><option value="name">姓名 A→Z</option></select>
+    <button type="button" class="btn btn-primary toc-add-btn" onclick="tocOpenForm()">＋ 新增客户</button>
+   </div>
+   <div id="toc-db-warn" class="toc-db-warn hidden"></div>
+   <div class="stats-bar" id="toc-stats"></div>
+   <div class="toc-grid" id="toc-grid"></div>
+   <div class="empty hidden" id="toc-empty"><div class="empty-icon">👤</div>暂无 ToC 个人客户<br><span style="font-size:12px;color:var(--text3)">点击「＋ 新增客户」开始建档</span></div>
+  </div>
+  <div id="toc-panel-rules" class="hidden"></div>
+ </div>
  <div id="client-view" class="hidden">
   <div class="toolbar">
    <select id="client-sort-select" onchange="onClientSortChange()" style="flex:0 0 118px" title="客户排序方式：默认按最近修改时间排前面"><option value="updated">最近修改</option><option value="created">最近创建</option><option value="name">名称 A→Z</option></select>
@@ -813,6 +841,37 @@
    <button class="btn-delete hidden" id="btn-delete" onclick="confirmDelete()">删除客户</button>
    <button class="btn-cancel" onclick="closeForm()">取消</button>
    <button class="btn-save" onclick="saveClient()">保存</button>
+  </div>
+ </div>
+</div>
+
+<!-- ToC 客户表单弹窗 -->
+<div class="modal-overlay hidden" id="toc-form-modal">
+ <div class="modal-sheet toc-sheet">
+  <div class="sheet-head">
+   <h3 id="toc-form-title">新增 ToC 客户</h3>
+   <button type="button" class="sheet-close" onclick="tocCloseForm()" aria-label="关闭弹窗">&times;</button>
+  </div>
+  <div class="sheet-body" id="toc-form-body"></div>
+  <div class="modal-actions">
+   <button class="btn-delete hidden" id="toc-btn-delete" onclick="tocDelete()">删除客户</button>
+   <button class="btn-cancel" onclick="tocCloseForm()">取消</button>
+   <button class="btn-save" onclick="tocSave()">保存</button>
+  </div>
+ </div>
+</div>
+
+<!-- ToC 客户详情弹窗 -->
+<div class="modal-overlay hidden" id="toc-detail-modal">
+ <div class="modal-sheet toc-sheet">
+  <div class="sheet-head">
+   <h3 id="toc-detail-title">客户详情</h3>
+   <button type="button" class="sheet-close" onclick="tocCloseDetail()" aria-label="关闭弹窗">&times;</button>
+  </div>
+  <div class="sheet-body" id="toc-detail-body"></div>
+  <div class="modal-actions">
+   <button class="btn-cancel" onclick="tocCloseDetail()">关闭</button>
+   <button class="btn-save" onclick="tocEditFromDetail()">编辑</button>
   </div>
  </div>
 </div>
@@ -2266,7 +2325,7 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 <!-- grsds · 模块化加载（传统脚本，按序执行、共享同一全局作用域，onclick 内联调用照常可用） -->
 <!-- 由原 js/app_v2.js 机械拆分而来，共 18 个模块，顺序不可调整 -->
 <script src="js/modules/01-core.js?v=0bc46cdf"></script>
-<script src="js/modules/02-auth.js?v=e7b1fa4d"></script>
+<script src="js/modules/02-auth.js?v=7903a8f4"></script>
 <script src="js/modules/03-settings.js?v=409fb192"></script>
 <script src="js/modules/04-client-list.js?v=bc5e73f9"></script>
 <script src="js/modules/05-client-detail.js?v=1ba43b6c"></script>
@@ -2287,6 +2346,7 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 <script src="js/modules/20-tender-news.js?v=84cd865f"></script>
 <script src="js/modules/21-insights.js?v=73bc3160"></script>
 <script src="js/modules/22-client-map.js?v=91e11c13"></script>
+<script src="js/modules/23-toc-crm.js?v=da51601c"></script>
 
 
 <!-- ===== END service-view ===== -->

@@ -440,6 +440,8 @@ async function onLoginSuccess(user){
   pollNotifications();
   writeOpLog('login','auth',currentUser.id,currentUser.email,'用户登录');
   switchTab('analytics');
+  // 恢复上次使用的模式（项目模式 / ToC 模式）
+  if(typeof applyCrmMode==='function')applyCrmMode();
 }
 
 // === 多公司：切换激活公司 ===

@@ -1,0 +1,539 @@
+// ==========================================================================
+// grsds · 23-toc-crm.js — ToC 个人客户 CRM（模式切换 + 评分体系）
+// 评分口径来自《计划你的工作 工作你的计划》客户评分表：
+//   名单来源 A~J + 7 个计分项 + 行业 / 职业背景 / 推荐客户的能力
+//   总分 >80 A级；66~80 B级；45~65 C级；<45 D级
+// 数据存于独立表 toc_customers，与项目模式 clients 完全隔离。
+// ==========================================================================
+
+var TOC_MODE_KEY = 'grsds_crm_mode';
+var TOC_LOCAL_KEY = 'grsds_toc_local_';
+var currentCrmMode = 'project';
+var tocRows = [];
+var tocEditId = null;
+var tocDetailId = null;
+var tocLocalMode = false;
+var tocLoaded = false;
+var tocSearchTimer = null;
+
+// ── 评分表字典（严格照图片录入） ────────────────────────────────────────
+var TOC_SOURCES = [
+  {code:'A', label:'A. 本人及配偶的亲属'},
+  {code:'B', label:'B. 同学及校友'},
+  {code:'C', label:'C. 本人及配偶的朋友'},
+  {code:'D', label:'D. 邻居'},
+  {code:'E', label:'E. 以前的同事、主管'},
+  {code:'F', label:'F. 合作伙伴（顾客）'},
+  {code:'G', label:'G. 社团成员'},
+  {code:'H', label:'H. 宗教信仰认识的人'},
+  {code:'I', label:'I. 日常生活往来的人'},
+  {code:'J', label:'J. 其他'}
+];
+
+var TOC_SCORE_FIELDS = [
+  {key:'annual_income', label:'家庭年收入（税前）', options:[
+    ['10万及以下',5], ['10-30万（含）',10], ['30-50万（含）',15], ['50-75万（含）',20], ['75万以上',25]
+  ]},
+  {key:'age_group', label:'年龄层', options:[
+    ['25岁以下',5], ['25-34岁',10], ['35-44岁',10], ['45岁以上',5]
+  ]},
+  {key:'family_status', label:'家庭状况', options:[
+    ['单身未婚',5], ['已婚无小孩',10], ['已婚有成年小孩',15], ['已婚有未成年小孩',15]
+  ]},
+  {key:'know_time', label:'认识时间', options:[
+    ['3个月以内',5], ['3个月-1年',8], ['1年以上',10]
+  ]},
+  {key:'reachability', label:'可接触程度', options:[
+    ['极为容易',10], ['颇为容易',8], ['一点困难',5], ['十分困难',2]
+  ]},
+  {key:'relationship_level', label:'交往的程度', options:[
+    ['密友',10], ['普通朋友',5], ['泛泛之交',3], ['陌生',1]
+  ]},
+  {key:'annual_meetups', label:'一年见面次数', options:[
+    ['5次以上',15], ['3-5次',12], ['1次',8], ['没有见面',5]
+  ]}
+];
+
+var TOC_INDUSTRIES = [
+  '金融','服务','贸易/物流/采购','建筑业','制造业','法律','教育',
+  '餐饮业','旅游业','医疗/医药/医疗器械','政府机构/事业单位','其他'
+];
+var TOC_CAREERS = [
+  '专业人士','财务/人力资源/行政','企业主','企业管理层（金领）',
+  '企业职员（白领）','销售','客服','其他'
+];
+var TOC_REFERRALS = ['很好 5人以上','好 3-5人','普通 1-2人','差 0人'];
+var TOC_GENDERS = ['男','女','未知'];
+var TOC_MAX_SCORE = 95; // 25+10+15+10+10+10+15
+
+function tocEsc(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+// ── 评分与分级 ──────────────────────────────────────────────────────────
+function tocScoreOf(key, val){
+  var f=TOC_SCORE_FIELDS.find(function(x){return x.key===key});
+  if(!f||!val)return 0;
+  var hit=f.options.find(function(o){return o[0]===val});
+  return hit?hit[1]:0;
+}
+function tocCalc(row){
+  var total=0, answered=0;
+  TOC_SCORE_FIELDS.forEach(function(f){
+    var v=row&&row[f.key];
+    if(v){answered++;total+=tocScoreOf(f.key,v)}
+  });
+  var grade='待评分';
+  if(answered>0){
+    if(total>80)grade='A级';
+    else if(total>=66)grade='B级';
+    else if(total>=45)grade='C级';
+    else grade='D级';
+  }
+  return {total:total, answered:answered, grade:grade};
+}
+function tocGradeBadge(grade){
+  var cls={'A级':'toc-grade-a','B级':'toc-grade-b','C级':'toc-grade-c','D级':'toc-grade-d'}[grade]||'toc-grade-none';
+  return '<span class="toc-grade '+cls+'">'+tocEsc(grade||'待评分')+'</span>';
+}
+
+// ── 模式切换 ────────────────────────────────────────────────────────────
+function currentCrmModeGet(){return currentCrmMode}
+function setCrmMode(mode){
+  if(mode!=='toc')mode='project';
+  currentCrmMode=mode;
+  try{localStorage.setItem(TOC_MODE_KEY,mode)}catch(e){}
+  applyCrmMode();
+}
+function applyCrmMode(){
+  var isToc=currentCrmMode==='toc';
+  try{currentCrmMode=localStorage.getItem(TOC_MODE_KEY)==='toc'?'toc':'project'}catch(e){currentCrmMode='project'}
+  isToc=currentCrmMode==='toc';
+  var tabs=document.getElementById('topbar-tabs');
+  var tocScreen=document.getElementById('toc-screen');
+  var title=document.getElementById('topbar-title');
+  var bp=document.getElementById('mode-btn-project');
+  var bt=document.getElementById('mode-btn-toc');
+  if(bp)bp.classList.toggle('active',!isToc);
+  if(bt)bt.classList.toggle('active',isToc);
+  if(tabs)tabs.classList.toggle('hidden',isToc);
+  if(tocScreen)tocScreen.classList.toggle('hidden',!isToc);
+  if(title)title.textContent=isToc?'ToC 个人客户管理':'客户管理';
+  if(isToc){
+    // 隐藏项目模式的全部视图与悬浮按钮，避免两套 UI 混在一起
+    document.querySelectorAll('#main-screen > div').forEach(function(el){
+      if(el.id!=='toc-screen'&&el.id!=='member-panel'&&!el.classList.contains('topbar')){
+        if(!el.classList.contains('hidden'))el.classList.add('hidden');
+      }
+    });
+    var fab=document.getElementById('main-fab');if(fab)fab.classList.add('hidden');
+    tocFillFilterOptions();
+    tocSwitchTab('customers');
+    tocLoad();
+  }else{
+    tocCloseForm();tocCloseDetail();
+    if(typeof switchTab==='function')switchTab('clients');
+  }
+}
+function tocSwitchTab(tab){
+  var pc=document.getElementById('toc-panel-customers');
+  var pr=document.getElementById('toc-panel-rules');
+  var tc=document.getElementById('toc-tab-customers');
+  var tr=document.getElementById('toc-tab-rules');
+  var isRules=tab==='rules';
+  if(pc)pc.classList.toggle('hidden',isRules);
+  if(pr)pr.classList.toggle('hidden',!isRules);
+  if(tc)tc.classList.toggle('active',!isRules);
+  if(tr)tr.classList.toggle('active',isRules);
+  if(isRules)tocRenderRules();
+}
+
+// ── 本地暂存兜底（云端表尚未创建时也能先用） ────────────────────────────
+function tocLocalLoad(){
+  try{return JSON.parse(localStorage.getItem(TOC_LOCAL_KEY+(currentCompanyId||'0'))||'[]')}catch(e){return []}
+}
+function tocLocalSave(rows){
+  try{localStorage.setItem(TOC_LOCAL_KEY+(currentCompanyId||'0'),JSON.stringify(rows))}catch(e){}
+}
+function tocShowDbWarn(){
+  var el=document.getElementById('toc-db-warn');
+  if(!el)return;
+  var localCount=tocLocalLoad().length;
+  el.classList.remove('hidden');
+  el.innerHTML='<div><b>⚠️ 云端 ToC 客户表尚未创建</b>：当前为「本机暂存」模式（已暂存 '+localCount+' 条）。'+
+    '请在 Supabase SQL Editor 执行 <code>sql/toc_customers.sql</code> 后点击下方按钮同步到云端。</div>'+
+    '<button type="button" class="btn btn-primary" onclick="tocSyncLocal()">☁ 同步到云端</button>';
+}
+function tocHideDbWarn(){
+  var el=document.getElementById('toc-db-warn');
+  if(el)el.classList.add('hidden');
+}
+async function tocSyncLocal(){
+  var locals=tocLocalLoad();
+  if(!locals.length){tocLocalMode=false;tocHideDbWarn();await tocLoad(true);showToast('本地无待同步客户');return}
+  var ok=0,fail=0;
+  for(var i=0;i<locals.length;i++){
+    var r=locals[i];
+    var payload=tocPayload(r);
+    var res=await callAdmin('insert','toc_customers',{payload:payload});
+    if(res&&!res.error)ok++;else fail++;
+  }
+  if(fail===0){
+    try{localStorage.removeItem(TOC_LOCAL_KEY+(currentCompanyId||'0'))}catch(e){}
+    tocLocalMode=false;tocHideDbWarn();await tocLoad(true);
+    showToast('已同步 '+ok+' 条到云端');
+  }else{
+    showToast('同步完成：成功 '+ok+' 条，失败 '+fail+' 条（请检查表结构或权限）','error');
+  }
+}
+
+// ── 数据加载 ────────────────────────────────────────────────────────────
+async function tocLoad(force){
+  if(!currentCompanyId){tocRender();return}
+  if(tocLoaded&&!force&&tocLocalMode){tocRender();return}
+  var r={data:null,error:null};
+  try{
+    r=await sb.from('toc_customers').select('*')
+      .eq('company_id',currentCompanyId).is('deleted_at',null)
+      .order('updated_at',{ascending:false});
+  }catch(e){r={data:null,error:{message:e.message||String(e)}}}
+  if(r.error){
+    var em=String(r.error.message||'');
+    if(/42P01|does not exist|Could not find the table/i.test(em)){
+      tocLocalMode=true;tocRows=tocLocalLoad();tocLoaded=true;tocShowDbWarn();tocRender();return;
+    }
+    // 直连被 RLS 拦时回退 admin-proxy
+    var a=await callAdmin('select','toc_customers',{query:'*',filters:[{col:'company_id',op:'eq',val:currentCompanyId}]});
+    if(a&&!a.error){
+      tocLocalMode=false;
+      tocRows=(a.data||[]).filter(function(x){return !x.deleted_at});
+      tocLoaded=true;tocHideDbWarn();tocRender();return;
+    }
+    if(/42P01|does not exist|Could not find the table/i.test(String((a&&a.error&&a.error.message)||''))){
+      tocLocalMode=true;tocRows=tocLocalLoad();tocLoaded=true;tocShowDbWarn();tocRender();return;
+    }
+    console.error('[tocLoad]',r.error,a&&a.error);
+    showToast('ToC 客户加载失败: '+em,'error');tocRender();return;
+  }
+  tocLocalMode=false;tocRows=r.data||[];tocLoaded=true;tocHideDbWarn();tocRender();
+}
+function tocPayload(row){
+  var p={
+    company_id:currentCompanyId,
+    name:(row.name||'').trim(),
+    phone:row.phone||'',
+    wechat:row.wechat||'',
+    gender:row.gender||'',
+    city:row.city||'',
+    address:row.address||'',
+    notes:row.notes||'',
+    source_code:row.source_code||'',
+    annual_income:row.annual_income||'',
+    age_group:row.age_group||'',
+    family_status:row.family_status||'',
+    know_time:row.know_time||'',
+    reachability:row.reachability||'',
+    relationship_level:row.relationship_level||'',
+    annual_meetups:row.annual_meetups||'',
+    industry:row.industry||'',
+    career_background:row.career_background||'',
+    referral_ability:row.referral_ability||'',
+    updated_at:new Date().toISOString()
+  };
+  var c=tocCalc(row);
+  p.total_score=c.total;p.grade=c.grade;
+  return p;
+}
+
+// ── 筛选选项与渲染 ──────────────────────────────────────────────────────
+function tocFillFilterOptions(){
+  function fill(id, list, labelFn){
+    var el=document.getElementById(id);if(!el)return;
+    var cur=el.value;
+    el.innerHTML='<option value="all">全部'+labelFn()+'</option>'+list.map(function(x){
+      var val=typeof x==='string'?x:x.code;
+      var txt=typeof x==='string'?x:x.label;
+      return '<option value="'+tocEsc(val)+'">'+tocEsc(txt)+'</option>';
+    }).join('');
+    el.value=cur||'all';
+  }
+  fill('toc-source-filter',TOC_SOURCES,function(){return '来源'});
+  fill('toc-industry-filter',TOC_INDUSTRIES,function(){return '行业'});
+  fill('toc-career-filter',TOC_CAREERS,function(){return '职业背景'});
+}
+function tocOnSearch(){
+  clearTimeout(tocSearchTimer);
+  tocSearchTimer=setTimeout(tocRender,180);
+}
+function tocFilteredRows(){
+  var kw=(document.getElementById('toc-search')||{}).value||'';
+  kw=kw.trim().toLowerCase();
+  var g=(document.getElementById('toc-grade-filter')||{}).value||'all';
+  var s=(document.getElementById('toc-source-filter')||{}).value||'all';
+  var ind=(document.getElementById('toc-industry-filter')||{}).value||'all';
+  var car=(document.getElementById('toc-career-filter')||{}).value||'all';
+  var sort=(document.getElementById('toc-sort')||{}).value||'score';
+  var rows=tocRows.filter(function(r){
+    if(g!=='all'&&tocCalc(r).grade!==g)return false;
+    if(s!=='all'&&r.source_code!==s)return false;
+    if(ind!=='all'&&r.industry!==ind)return false;
+    if(car!=='all'&&r.career_background!==car)return false;
+    if(kw){
+      var hay=[r.name,r.phone,r.wechat,r.city,r.address,r.notes,r.industry,r.career_background,r.source_code]
+        .join(' ').toLowerCase();
+      if(hay.indexOf(kw)<0)return false;
+    }
+    return true;
+  });
+  rows.sort(function(a,b){
+    if(sort==='score')return tocCalc(b).total-tocCalc(a).total||String(b.updated_at||'').localeCompare(String(a.updated_at||''));
+    if(sort==='name')return String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
+    if(sort==='created')return String(b.created_at||'').localeCompare(String(a.created_at||''));
+    return String(b.updated_at||'').localeCompare(String(a.updated_at||''));
+  });
+  return rows;
+}
+function tocRender(){
+  var rows=tocFilteredRows();
+  var all=tocRows;
+  var counts={A:0,B:0,C:0,D:0,un:0},sum=0,scored=0;
+  all.forEach(function(r){
+    var c=tocCalc(r);
+    if(c.answered===0)counts.un++;
+    else{sum+=c.total;scored++;var k=c.grade.charAt(0);if(counts[k]!=null)counts[k]++}
+  });
+  var stats=document.getElementById('toc-stats');
+  if(stats){
+    stats.innerHTML=
+      '<div class="stat-chip"><span class="stat-num">'+all.length+'</span><span class="stat-label">个人客户</span></div>'+
+      '<div class="stat-chip"><span class="stat-num toc-s-a">'+counts.A+'</span><span class="stat-label">A级</span></div>'+
+      '<div class="stat-chip"><span class="stat-num toc-s-b">'+counts.B+'</span><span class="stat-label">B级</span></div>'+
+      '<div class="stat-chip"><span class="stat-num toc-s-c">'+counts.C+'</span><span class="stat-label">C级</span></div>'+
+      '<div class="stat-chip"><span class="stat-num toc-s-d">'+counts.D+'</span><span class="stat-label">D级</span></div>'+
+      '<div class="stat-chip"><span class="stat-num">'+(scored?(sum/scored).toFixed(1):'—')+'</span><span class="stat-label">平均分</span></div>'+
+      '<div class="stat-chip"><span class="stat-num">'+(counts.un?counts.un:0)+'</span><span class="stat-label">待评分</span></div>';
+  }
+  var grid=document.getElementById('toc-grid');
+  var empty=document.getElementById('toc-empty');
+  if(grid)grid.innerHTML=rows.map(tocCardHtml).join('');
+  if(empty)empty.classList.toggle('hidden',rows.length>0);
+}
+function tocCardHtml(r){
+  var c=tocCalc(r);
+  var pct=Math.min(100,Math.round(c.total/TOC_MAX_SCORE*100));
+  var src=TOC_SOURCES.find(function(x){return x.code===r.source_code});
+  var tags=[];
+  if(src)tags.push(src.label);
+  if(r.industry)tags.push(r.industry);
+  if(r.career_background)tags.push(r.career_background);
+  if(r.referral_ability)tags.push('推荐：'+r.referral_ability);
+  return '<div class="toc-card" onclick="tocOpenDetail(\''+tocEsc(r.id)+'\')">'+
+    '<div class="toc-card-top">'+
+      '<div class="toc-card-name">'+tocEsc(r.name||'未命名')+'</div>'+
+      tocGradeBadge(c.grade)+
+    '</div>'+
+    '<div class="toc-score-row"><span class="toc-score-val">'+c.total+' <small>/ '+TOC_MAX_SCORE+' 分</small></span>'+
+      '<span class="toc-score-cnt">已评 '+c.answered+'/7 项</span></div>'+
+    '<div class="toc-progress"><div class="toc-progress-bar" style="width:'+pct+'%"></div></div>'+
+    '<div class="toc-card-info">'+
+      (r.phone?'<span>📞 '+tocEsc(r.phone)+'</span>':'')+
+      (r.wechat?'<span>💬 '+tocEsc(r.wechat)+'</span>':'')+
+      (r.city?'<span>📍 '+tocEsc(r.city)+'</span>':'')+
+    '</div>'+
+    (tags.length?'<div class="toc-card-tags">'+tags.map(function(t){return '<span class="toc-tag">'+tocEsc(t)+'</span>'}).join('')+'</div>':'')+
+    (r.notes?'<div class="toc-card-notes">'+tocEsc(r.notes)+'</div>':'')+
+  '</div>';
+}
+
+// ── 评分标准页 ──────────────────────────────────────────────────────────
+function tocRenderRules(){
+  var el=document.getElementById('toc-panel-rules');if(!el)return;
+  var srcHtml=TOC_SOURCES.map(function(s){return '<tr><td><b>'+s.code+'</b></td><td>'+tocEsc(s.label.replace(/^[A-J]\.\s*/,''))+'</td></tr>'}).join('');
+  var scoreHtml=TOC_SCORE_FIELDS.map(function(f){
+    return '<tr><td rowspan="'+f.options.length+'" class="toc-rule-cat">'+tocEsc(f.label)+'</td>'+
+      '<td>'+tocEsc(f.options[0][0])+'</td><td class="toc-rule-pt">'+f.options[0][1]+'</td></tr>'+
+      f.options.slice(1).map(function(o){return '<tr><td>'+tocEsc(o[0])+'</td><td class="toc-rule-pt">'+o[1]+'</td></tr>'}).join('');
+  }).join('');
+  el.innerHTML=
+    '<div class="toc-rules-title">📐 客户评分标准 <small>《计划你的工作 工作你的计划》</small></div>'+
+    '<div class="toc-rules-grid">'+
+      '<div class="toc-rules-card"><h4>名单来源（来源代号，不计分）</h4>'+
+        '<table class="toc-rule-table"><thead><tr><th>代号</th><th>名单来源</th></tr></thead><tbody>'+srcHtml+'</tbody></table>'+
+      '</div>'+
+      '<div class="toc-rules-card"><h4>评分标准（7 项计分，满分 '+TOC_MAX_SCORE+' 分）</h4>'+
+        '<table class="toc-rule-table"><thead><tr><th>项目</th><th>选项</th><th>评分</th></tr></thead><tbody>'+scoreHtml+'</tbody></table>'+
+      '</div>'+
+      '<div class="toc-rules-card"><h4>评级标准（按总分自动评定）</h4>'+
+        '<table class="toc-rule-table"><thead><tr><th>总分</th><th>等级</th></tr></thead><tbody>'+
+        '<tr><td>80 分以上</td><td>'+tocGradeBadge('A级')+'</td></tr>'+
+        '<tr><td>66 - 80 分</td><td>'+tocGradeBadge('B级')+'</td></tr>'+
+        '<tr><td>45 - 65 分</td><td>'+tocGradeBadge('C级')+'</td></tr>'+
+        '<tr><td>45 分以下</td><td>'+tocGradeBadge('D级')+'</td></tr>'+
+        '</tbody></table>'+
+        '<h4 style="margin-top:16px">画像属性（不计分）</h4>'+
+        '<div class="toc-rule-list"><b>行业：</b>'+TOC_INDUSTRIES.map(tocEsc).join(' / ')+'</div>'+
+        '<div class="toc-rule-list"><b>职业背景：</b>'+TOC_CAREERS.map(tocEsc).join(' / ')+'</div>'+
+        '<div class="toc-rule-list"><b>推荐客户的能力：</b>'+TOC_REFERRALS.map(tocEsc).join(' / ')+'</div>'+
+      '</div>'+
+    '</div>';
+}
+
+// ── 表单 ────────────────────────────────────────────────────────────────
+function tocSelectHtml(id, label, options, val, showScore){
+  var opts='<option value="">请选择</option>'+options.map(function(o){
+    var v=typeof o==='string'?o:o[0];
+    var t=typeof o==='string'?o:(showScore?o[0]+'（'+o[1]+'分）':o[0]);
+    return '<option value="'+tocEsc(v)+'"'+(val===v?' selected':'')+'>'+tocEsc(t)+'</option>';
+  }).join('');
+  return '<div class="toc-field"><label for="'+id+'">'+tocEsc(label)+'</label><select id="'+id+'" onchange="tocRecalcPreview()">'+opts+'</select></div>';
+}
+function tocOpenForm(id){
+  tocEditId=id||null;
+  var row=id?tocRows.find(function(x){return x.id===id}):null;
+  if(id&&!row){showToast('未找到该客户');return}
+  row=row||{};
+  var title=document.getElementById('toc-form-title');if(title)title.textContent=id?'编辑 ToC 客户':'新增 ToC 客户';
+  var del=document.getElementById('toc-btn-delete');if(del)del.classList.toggle('hidden',!id);
+  var body=document.getElementById('toc-form-body');if(!body)return;
+  var srcOpts=TOC_SOURCES.map(function(s){return [s.code,s.label]});
+  var html='<div class="toc-form-sec"><div class="toc-sec-title">📝 基础信息</div><div class="toc-field-grid">'+
+    '<div class="toc-field"><label>姓名 *</label><input id="toc-f-name" value="'+tocEsc(row.name||'')+'" placeholder="客户姓名/称呼"></div>'+
+    '<div class="toc-field"><label>手机号</label><input id="toc-f-phone" value="'+tocEsc(row.phone||'')+'" placeholder="手机号"></div>'+
+    '<div class="toc-field"><label>微信号</label><input id="toc-f-wechat" value="'+tocEsc(row.wechat||'')+'" placeholder="微信号"></div>'+
+    '<div class="toc-field"><label>性别</label><select id="toc-f-gender"><option value="">请选择</option>'+
+      TOC_GENDERS.map(function(g){return '<option value="'+g+'"'+(row.gender===g?' selected':'')+'>'+g+'</option>'}).join('')+'</select></div>'+
+    '<div class="toc-field"><label>所在城市</label><input id="toc-f-city" value="'+tocEsc(row.city||'')+'" placeholder="城市"></div>'+
+    '<div class="toc-field"><label>地址</label><input id="toc-f-address" value="'+tocEsc(row.address||'')+'" placeholder="详细地址"></div>'+
+    '</div></div>';
+  html+='<div class="toc-form-sec"><div class="toc-sec-title">🔗 名单来源（来源代号）</div><div class="toc-field-grid">'+
+    tocSelectHtml('toc-f-source','名单来源',srcOpts,row.source_code,false)+'</div></div>';
+  html+='<div class="toc-form-sec"><div class="toc-sec-title">⭐ 客户评分（7 项计分）</div>'+
+    '<div class="toc-preview"><span>当前总分 <b id="toc-preview-score">0</b> / '+TOC_MAX_SCORE+'</span><span id="toc-preview-grade">'+tocGradeBadge('待评分')+'</span></div>'+
+    '<div class="toc-field-grid">'+TOC_SCORE_FIELDS.map(function(f){
+      return tocSelectHtml('toc-f-'+f.key,f.label,f.options,row[f.key],true);
+    }).join('')+'</div></div>';
+  html+='<div class="toc-form-sec"><div class="toc-sec-title">🏷 客户画像（不计分）</div><div class="toc-field-grid">'+
+    tocSelectHtml('toc-f-industry','行业',TOC_INDUSTRIES,row.industry,false)+
+    tocSelectHtml('toc-f-career','职业背景',TOC_CAREERS,row.career_background,false)+
+    tocSelectHtml('toc-f-referral','推荐客户的能力',TOC_REFERRALS,row.referral_ability,false)+
+    '</div></div>';
+  html+='<div class="toc-form-sec"><div class="toc-sec-title">💬 备注</div>'+
+    '<textarea id="toc-f-notes" rows="3" placeholder="记录客户情况、跟进要点...">'+tocEsc(row.notes||'')+'</textarea></div>';
+  body.innerHTML=html;
+  tocRecalcPreview();
+  document.getElementById('toc-form-modal').classList.remove('hidden');
+}
+function tocCloseForm(){
+  var m=document.getElementById('toc-form-modal');if(m)m.classList.add('hidden');
+  tocEditId=null;
+}
+function tocReadForm(){
+  function v(id){var e=document.getElementById('toc-f-'+id);return e?e.value.trim():''}
+  var row={
+    name:v('name'), phone:v('phone'), wechat:v('wechat'), gender:v('gender'),
+    city:v('city'), address:v('address'), source_code:v('source'),
+    industry:v('industry'), career_background:v('career'), referral_ability:v('referral'),
+    notes:(document.getElementById('toc-f-notes')||{}).value||''
+  };
+  TOC_SCORE_FIELDS.forEach(function(f){row[f.key]=v(f.key)});
+  return row;
+}
+function tocRecalcPreview(){
+  var row=tocReadForm();
+  var c=tocCalc(row);
+  var se=document.getElementById('toc-preview-score');
+  var ge=document.getElementById('toc-preview-grade');
+  if(se)se.textContent=c.total;
+  if(ge)ge.innerHTML=tocGradeBadge(c.grade)+' <small style="color:var(--text3)">（已评 '+c.answered+'/7 项）</small>';
+}
+async function tocSave(){
+  var row=tocReadForm();
+  if(!row.name){showToast('请填写客户姓名');var e=document.getElementById('toc-f-name');if(e)e.focus();return}
+  var payload=tocPayload(row);
+  if(currentUser&&currentUser.id&&!tocEditId)payload.created_by=currentUser.id;
+  if(tocLocalMode){
+    if(tocEditId){
+      var idx=tocRows.findIndex(function(x){return x.id===tocEditId});
+      if(idx>=0)tocRows[idx]=Object.assign({},tocRows[idx],payload,{id:tocEditId,created_at:tocRows[idx].created_at});
+    }else{
+      payload.id='local-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);
+      payload.created_at=new Date().toISOString();
+      tocRows.unshift(payload);
+    }
+    tocLocalSave(tocRows);tocHideDbWarn();tocShowDbWarn();
+    tocCloseForm();tocRender();showToast('已保存到本机（待同步云端）');return;
+  }
+  if(tocEditId){
+    var w=await safeWriteById('toc_customers','update',payload,tocEditId);
+    if(w.hit===0){showToast('保存失败：'+(((w.error||{}).message)||'未命中任何行'),'error');return}
+    var i=tocRows.findIndex(function(x){return x.id===tocEditId});
+    if(i>=0)tocRows[i]=Object.assign({},tocRows[i],payload);
+  }else{
+    var r=await sb.from('toc_customers').insert(payload).select('*').single();
+    if(r.error){
+      // 直连 RLS 受限时回退代理通道
+      var a=await callAdmin('insert','toc_customers',{payload:payload});
+      if(a&&a.error){showToast('保存失败：'+a.error.message,'error');return}
+      tocRows.unshift(Object.assign({id:a.data&&a.data.id},payload));
+    }else{
+      tocRows.unshift(r.data||Object.assign({id:'tmp-'+Date.now()},payload));
+    }
+  }
+  tocCloseForm();tocRender();showToast('已保存');
+}
+async function tocDelete(){
+  if(!tocEditId)return;
+  if(!uiConfirm||!await uiConfirm('确定删除该 ToC 客户吗？'))return;
+  var id=tocEditId;
+  if(tocLocalMode){
+    tocRows=tocRows.filter(function(x){return x.id!==id});
+    tocLocalSave(tocRows);tocShowDbWarn();
+  }else{
+    var w=await safeWriteById('toc_customers','update',{deleted_at:new Date().toISOString()},id);
+    if(w.hit===0){showToast('删除失败：'+(((w.error||{}).message)||'未命中任何行'),'error');return}
+    tocRows=tocRows.filter(function(x){return x.id!==id});
+  }
+  tocCloseForm();tocRender();showToast('已删除');
+}
+
+// ── 详情 ────────────────────────────────────────────────────────────────
+function tocOpenDetail(id){
+  var r=tocRows.find(function(x){return x.id===id});
+  if(!r){showToast('未找到该客户');return}
+  tocDetailId=id;
+  var c=tocCalc(r);
+  var dt=document.getElementById('toc-detail-title');if(dt)dt.textContent=r.name||'客户详情';
+  var src=TOC_SOURCES.find(function(x){return x.code===r.source_code});
+  var rowsHtml=TOC_SCORE_FIELDS.map(function(f){
+    var val=r[f.key]||'';
+    return '<tr><td>'+tocEsc(f.label)+'</td><td>'+(tocEsc(val)||'<span style="color:var(--text3)">未填写</span>')+'</td><td class="toc-rule-pt">'+(val?tocScoreOf(f.key,val):'—')+'</td></tr>';
+  }).join('');
+  var body=document.getElementById('toc-detail-body');if(!body)return;
+  body.innerHTML=
+    '<div class="toc-detail-hero"><div><div class="toc-detail-name">'+tocEsc(r.name||'未命名')+'</div>'+
+      '<div class="toc-detail-sub">'+[r.phone?('📞 '+tocEsc(r.phone)):'',r.wechat?('💬 '+tocEsc(r.wechat)):'',r.city?('📍 '+tocEsc(r.city)):''].filter(Boolean).join('　')+'</div></div>'+
+      '<div class="toc-detail-score">'+tocGradeBadge(c.grade)+'<div><b>'+c.total+'</b> / '+TOC_MAX_SCORE+' 分</div></div></div>'+
+    '<div class="toc-form-sec"><div class="toc-sec-title">⭐ 评分明细</div>'+
+      '<table class="toc-rule-table"><thead><tr><th>项目</th><th>选项</th><th>得分</th></tr></thead><tbody>'+rowsHtml+
+      '<tr class="toc-total-row"><td colspan="2">合计（已评 '+c.answered+'/7 项）</td><td class="toc-rule-pt">'+c.total+'</td></tr>'+
+      '</tbody></table></div>'+
+    '<div class="toc-form-sec"><div class="toc-sec-title">👤 基础与画像</div>'+
+      '<div class="toc-kv-grid">'+
+        '<div><span>名单来源</span><b>'+tocEsc(src?src.label:(r.source_code||'未填写'))+'</b></div>'+
+        '<div><span>性别</span><b>'+tocEsc(r.gender||'未填写')+'</b></div>'+
+        '<div><span>行业</span><b>'+tocEsc(r.industry||'未填写')+'</b></div>'+
+        '<div><span>职业背景</span><b>'+tocEsc(r.career_background||'未填写')+'</b></div>'+
+        '<div><span>推荐客户的能力</span><b>'+tocEsc(r.referral_ability||'未填写')+'</b></div>'+
+        '<div><span>地址</span><b>'+tocEsc(r.address||'未填写')+'</b></div>'+
+      '</div></div>'+
+    (r.notes?'<div class="toc-form-sec"><div class="toc-sec-title">💬 备注</div><div class="toc-detail-notes">'+tocEsc(r.notes)+'</div></div>':'');
+  document.getElementById('toc-detail-modal').classList.remove('hidden');
+}
+function tocCloseDetail(){
+  var m=document.getElementById('toc-detail-modal');if(m)m.classList.add('hidden');
+  tocDetailId=null;
+}
+function tocEditFromDetail(){
+  var id=tocDetailId;tocCloseDetail();if(id)tocOpenForm(id);
+}
