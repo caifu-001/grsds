@@ -3062,3 +3062,7 @@ body.dk .toc-grade-d{background:rgba(239,68,68,.2);color:#FCA5A5}
 .toc-draft-add:hover{background:var(--primary-light)}
 .toc-draft-empty{text-align:center;color:var(--text3) !important;padding:10px 6px !important;font-size:12px}
 #toc-detail-body .toc-subtable{min-width:640px}
+
+/* ToC 年龄层自动判定字段（只读展示） */
+.toc-field select:disabled{opacity:1;cursor:not-allowed;background:var(--bg);color:var(--text);border-style:dashed}
+body.dk .toc-field select:disabled{color:var(--text)}

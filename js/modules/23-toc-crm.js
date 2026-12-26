@@ -19,6 +19,7 @@ var tocNewColsReady = null; // null=未检测，true/false=线上表是否已含
 var TOC_NEW_COLS = ['id_card','age','birthday','anniversary','occupation','education','school','email','country','province','district','family_members','policies'];
 var tocFamilyDraft = [];  // 表单中的家庭成员明细（编辑中）
 var tocPolicyDraft = [];  // 表单中的保单明细（编辑中）
+var tocLegacyAgeGroup = ''; // 编辑历史记录且未填年龄时，沿用的已存年龄层
 var tocGeoDict = null;      // 国家行政区划字典（复用 data/geo/regions.json）
 var tocGeoPromise = null;
 var TOC_GEO_V = '20261219cq500157';
@@ -154,6 +155,7 @@ function tocOnIdCardInput(){
   var age=bd?tocAgeFromBirthday(bd):null;
   if(bd){if(ageEl)ageEl.value=age;if(bdEl)bdEl.value=bd}
   if(hint)hint.textContent=bd?('已从身份证自动提取：生日 '+bd+'，'+age+' 岁'):(id.trim()?'身份证号码格式不正确，无法提取生日/年龄，可手动填写':'未填身份证时，可直接手动填写生日与年龄');
+  tocOnAgeInput();
 }
 function tocOnBirthdayChange(){
   var bd=(document.getElementById('toc-f-birthday')||{}).value||'';
@@ -166,6 +168,30 @@ function tocOnBirthdayChange(){
   }else if(hint){
     hint.textContent='未填身份证时，可直接手动填写生日与年龄';
   }
+  tocOnAgeInput();
+}
+// 年龄层评分项与档案年龄实时联动（表单内只读展示，不可手选）
+function tocSyncAgeGroup(){
+  var ageEl=document.getElementById('toc-f-age');
+  var sel=document.getElementById('toc-f-age_group');
+  var hint=document.getElementById('toc-f-age-group-hint');
+  if(!sel)return;
+  var raw=ageEl?String(ageEl.value||'').trim():'';
+  var g=tocAgeGroupOf(raw);
+  if(g){
+    sel.value=g;
+    if(hint)hint.textContent='由档案年龄 '+raw+' 岁自动判定：'+g+'（'+tocScoreOf('age_group',g)+' 分）';
+  }else if(raw!==''){
+    sel.value='';
+    if(hint)hint.textContent='年龄需为 0-129 的整数，暂无法判定年龄层';
+  }else{
+    sel.value=tocLegacyAgeGroup||'';
+    if(hint)hint.textContent=sel.value?'未填年龄，暂按历史记录计分；填写年龄后自动判定':'请填写客户档案中的年龄（身份证/生日自动算或手动输入），年龄层将自动判定';
+  }
+}
+function tocOnAgeInput(){
+  tocSyncAgeGroup();
+  tocRecalcPreview();
 }
 
 // ── 国家 / 省 / 市 / 区县 行政区划联动（复用项目本地字典） ─────────────
@@ -348,6 +374,22 @@ var TOC_SCORE_FIELDS = [
   ]}
 ];
 
+// 年龄层由客户档案中的年龄自动判定（身份证/生日推算或手动输入的周岁年龄）
+// 口径：25岁以下 5分 / 25-34岁 10分 / 35-44岁 10分 / 45岁以上 5分
+function tocAgeGroupOf(age){
+  if(age===''||age==null)return '';
+  var n=Number(age);
+  if(!isFinite(n)||n<0||n>129)return '';
+  if(n<25)return '25岁以下';
+  if(n<35)return '25-34岁';
+  if(n<45)return '35-44岁';
+  return '45岁以上';
+}
+// 评分/展示取用的年龄层：档案有年龄时一律以年龄为准；未填年龄时才兼容历史已存的 age_group
+function tocAgeGroupScoreVal(row){
+  return tocAgeGroupOf(row&&row.age)||((row&&row.age_group)||'');
+}
+
 var TOC_INDUSTRIES = [
   '金融','服务','贸易/物流/采购','建筑业','制造业','法律','教育',
   '餐饮业','旅游业','医疗/医药/医疗器械','政府机构/事业单位','其他'
@@ -375,7 +417,7 @@ function tocScoreOf(key, val){
 function tocCalc(row){
   var total=0, answered=0;
   TOC_SCORE_FIELDS.forEach(function(f){
-    var v=row&&row[f.key];
+    var v=f.key==='age_group'?tocAgeGroupScoreVal(row):(row&&row[f.key]);
     if(v){answered++;total+=tocScoreOf(f.key,v)}
   });
   var grade='待评分';
@@ -554,7 +596,7 @@ function tocPayload(row){
     notes:row.notes||'',
     source_code:row.source_code||'',
     annual_income:row.annual_income||'',
-    age_group:row.age_group||'',
+    age_group:tocAgeGroupOf(row.age)||row.age_group||'',
     family_status:row.family_status||'',
     know_time:row.know_time||'',
     reachability:row.reachability||'',
@@ -610,7 +652,7 @@ function tocFilteredRows(){
     if(car!=='all'&&r.career_background!==car)return false;
     if(pr!=='all'&&r.province!==pr)return false;
     if(kw){
-      var hay=[r.name,r.phone,r.wechat,r.email,r.country,r.province,r.city,r.district,r.address,r.id_card,r.age,r.birthday,r.anniversary,
+      var hay=[r.name,r.phone,r.wechat,r.email,r.country,r.province,r.city,r.district,r.address,r.id_card,r.age,r.age_group,tocAgeGroupScoreVal(r),r.birthday,r.anniversary,
         r.occupation,r.education,r.school,r.notes,r.industry,r.career_background,tocSourceLabel(r.source_code),
         tocAsArray(r.family_members).map(function(x){return [x.name,x.relation,x.occupation,x.contact].join(' ')}).join(' '),
         tocAsArray(r.policies).map(function(x){return [x.ins_name,x.applicant,x.insured,x.beneficiary].join(' ')}).join(' ')]
@@ -703,6 +745,7 @@ function tocRenderRules(){
       '</div>'+
       '<div class="toc-rules-card"><h4>评分标准（7 项计分，满分 '+TOC_MAX_SCORE+' 分）</h4>'+
         '<table class="toc-rule-table"><thead><tr><th>项目</th><th>选项</th><th>评分</th></tr></thead><tbody>'+scoreHtml+'</tbody></table>'+
+        '<div class="toc-rule-list" style="margin-top:8px"><b>说明：</b>「年龄层」不单独手选，按客户档案中的年龄（身份证/生日自动推算或手动输入）自动判定并计分；未填年龄时该项暂不计分。</div>'+
       '</div>'+
       '<div class="toc-rules-card"><h4>评级标准（按总分自动评定）</h4>'+
         '<table class="toc-rule-table"><thead><tr><th>总分</th><th>等级</th></tr></thead><tbody>'+
@@ -735,6 +778,7 @@ function tocOpenForm(id){
   row=row||{};
   tocFamilyDraft=tocAsArray(row.family_members).map(function(x){return Object.assign({},x)});
   tocPolicyDraft=tocAsArray(row.policies).map(function(x){return Object.assign({},x)});
+  tocLegacyAgeGroup=tocAgeGroupOf(row.age)?'':(row.age_group||'');
   var title=document.getElementById('toc-form-title');if(title)title.textContent=id?'编辑 ToC 客户':'新增 ToC 客户';
   var del=document.getElementById('toc-btn-delete');if(del)del.classList.toggle('hidden',!id);
   var body=document.getElementById('toc-form-body');if(!body)return;
@@ -762,7 +806,7 @@ function tocOpenForm(id){
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🪪 身份与家庭</div><div class="toc-field-grid">'+
     '<div class="toc-field"><label>身份证号码</label><input id="toc-f-id_card" value="'+tocEsc(row.id_card||'')+'" placeholder="18 位身份证号码" maxlength="18" oninput="tocOnIdCardInput()"></div>'+
     '<div class="toc-field"><label>生日（可手动输入）</label><input id="toc-f-birthday" type="date" value="'+tocEsc(row.birthday||'')+'" onchange="tocOnBirthdayChange()"></div>'+
-    '<div class="toc-field"><label>年龄（周岁，可手动输入）</label><input id="toc-f-age" type="number" min="0" max="129" value="'+tocEsc(row.age!=null?row.age:'')+'" placeholder="填生日/身份证自动算，也可手填"><small id="toc-f-age-hint" class="toc-field-hint"></small></div>'+
+    '<div class="toc-field"><label>年龄（周岁，可手动输入）</label><input id="toc-f-age" type="number" min="0" max="129" value="'+tocEsc(row.age!=null?row.age:'')+'" placeholder="填生日/身份证自动算，也可手填" oninput="tocOnAgeInput()"><small id="toc-f-age-hint" class="toc-field-hint"></small></div>'+
     '<div class="toc-field"><label>结婚纪念日（可选）</label><input id="toc-f-anniversary" type="date" value="'+tocEsc(row.anniversary||'')+'"></div>'+
     '</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">👨‍👩‍👧 家庭状况（家庭成员）</div>'+
@@ -781,6 +825,15 @@ function tocOpenForm(id){
   html+='<div class="toc-form-sec"><div class="toc-sec-title">⭐ 客户评分（7 项计分）</div>'+
     '<div class="toc-preview"><span>当前总分 <b id="toc-preview-score">0</b> / '+TOC_MAX_SCORE+'</span><span id="toc-preview-grade">'+tocGradeBadge('待评分')+'</span></div>'+
     '<div class="toc-field-grid">'+TOC_SCORE_FIELDS.map(function(f){
+      if(f.key==='age_group'){
+        // 年龄层不单独选择：由档案年龄自动判定，表单内只读展示
+        var cur=tocAgeGroupOf(row.age)||tocLegacyAgeGroup||'';
+        return '<div class="toc-field toc-autofield"><label for="toc-f-age_group">年龄层（按档案年龄自动判定）</label>'+
+          '<select id="toc-f-age_group" disabled><option value="">未判定（请填写年龄）</option>'+
+          f.options.map(function(o){
+            return '<option value="'+tocEsc(o[0])+'"'+(o[0]===cur?' selected':'')+'>'+tocEsc(o[0])+'（'+o[1]+'分）</option>';
+          }).join('')+'</select><small id="toc-f-age-group-hint" class="toc-field-hint"></small></div>';
+      }
       return tocSelectHtml('toc-f-'+f.key,f.label,f.options,row[f.key],true);
     }).join('')+'</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🏷 客户画像（不计分）</div><div class="toc-field-grid">'+
@@ -826,6 +879,8 @@ function tocReadForm(){
   row.family_members=tocCleanDraft(tocFamilyDraft);
   row.policies=tocCleanDraft(tocPolicyDraft);
   TOC_SCORE_FIELDS.forEach(function(f){row[f.key]=v(f.key)});
+  // 年龄层以档案年龄为准，自动写入，保证与年龄一致
+  row.age_group=tocAgeGroupOf(row.age)||tocLegacyAgeGroup||'';
   return row;
 }
 function tocRecalcPreview(){
@@ -910,8 +965,9 @@ function tocOpenDetail(id){
   var dt=document.getElementById('toc-detail-title');if(dt)dt.textContent=r.name||'客户详情';
   var src=tocSourceLabel(r.source_code);
   var rowsHtml=TOC_SCORE_FIELDS.map(function(f){
-    var val=r[f.key]||'';
-    return '<tr><td>'+tocEsc(f.label)+'</td><td>'+(tocEsc(val)||'<span style="color:var(--text3)">未填写</span>')+'</td><td class="toc-rule-pt">'+(val?tocScoreOf(f.key,val):'—')+'</td></tr>';
+    var val=(f.key==='age_group'?tocAgeGroupScoreVal(r):r[f.key])||'';
+    var note=(f.key==='age_group'&&val&&r.age!=null&&r.age!=='')?' <span style="color:var(--text3);font-size:11px">（按档案年龄 '+tocEsc(r.age)+' 岁自动判定）</span>':'';
+    return '<tr><td>'+tocEsc(f.label)+'</td><td>'+(tocEsc(val)||'<span style="color:var(--text3)">未填写</span>')+note+'</td><td class="toc-rule-pt">'+(val?tocScoreOf(f.key,val):'—')+'</td></tr>';
   }).join('');
   function detailTable(fields,list){
     if(!list.length)return '<div class="toc-detail-notes">未填写</div>';
