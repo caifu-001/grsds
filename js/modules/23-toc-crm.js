@@ -473,16 +473,15 @@ function applyCrmMode(){
   }
 }
 function tocSwitchTab(tab){
-  var pc=document.getElementById('toc-panel-customers');
-  var pr=document.getElementById('toc-panel-rules');
-  var tc=document.getElementById('toc-tab-customers');
-  var tr=document.getElementById('toc-tab-rules');
-  var isRules=tab==='rules';
-  if(pc)pc.classList.toggle('hidden',isRules);
-  if(pr)pr.classList.toggle('hidden',!isRules);
-  if(tc)tc.classList.toggle('active',!isRules);
-  if(tr)tr.classList.toggle('active',isRules);
-  if(isRules)tocRenderRules();
+  var panels={customers:'toc-panel-customers',plan:'toc-panel-plan',analytics:'toc-panel-analytics',rules:'toc-panel-rules'};
+  if(!panels[tab])tab='customers';
+  Object.keys(panels).forEach(function(k){
+    var p=document.getElementById(panels[k]);if(p)p.classList.toggle('hidden',k!==tab);
+    var t=document.getElementById('toc-tab-'+k);if(t)t.classList.toggle('active',k===tab);
+  });
+  if(tab==='rules')tocRenderRules();
+  else if(tab==='plan'&&typeof tocPlanEnter==='function')tocPlanEnter();
+  else if(tab==='analytics'&&typeof tocAnalyticsRender==='function')tocAnalyticsRender();
 }
 
 // ── 本地暂存兜底（云端表尚未创建时也能先用） ────────────────────────────
@@ -693,6 +692,10 @@ function tocRender(){
   var empty=document.getElementById('toc-empty');
   if(grid)grid.innerHTML=rows.map(tocCardHtml).join('');
   if(empty)empty.classList.toggle('hidden',rows.length>0);
+  // 客户数据变化后，联动刷新工作计划 / 数据分析页（若已启用且当前可见）
+  if(typeof tocOnCustomersChanged==='function'){
+    try{tocOnCustomersChanged()}catch(e){console.warn('[tocOnCustomersChanged]',e)}
+  }
 }
 function tocCardHtml(r){
   var c=tocCalc(r);
