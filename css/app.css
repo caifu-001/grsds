@@ -3046,3 +3046,19 @@ body.dk .toc-grade-d{background:rgba(239,68,68,.2);color:#FCA5A5}
 .toc-hide{display:none !important}
 .toc-region-row{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 @media(max-width:640px){.toc-region-row{grid-template-columns:1fr}}
+
+/* ToC 家庭状况 / 保障状况 明细子表 */
+.toc-subtable-wrap{overflow-x:auto;border:1px solid var(--border-light);border-radius:var(--radius-sm);margin-bottom:8px;background:var(--bg)}
+.toc-subtable{width:100%;border-collapse:collapse;font-size:12px;min-width:660px}
+.toc-subtable th{background:var(--bg);color:var(--text2);font-weight:700;text-align:left;padding:6px 4px;border-bottom:1px solid var(--border);white-space:nowrap}
+.toc-subtable td{padding:4px;border-bottom:1px solid var(--border-light);vertical-align:middle;color:var(--text2)}
+.toc-subtable tr:last-child td{border-bottom:none}
+.toc-subtable input,.toc-subtable select{width:100%;min-width:60px;box-sizing:border-box;padding:5px 5px;border:1px solid var(--border);border-radius:5px;background:var(--card);color:var(--text);font-size:12px;outline:none}
+.toc-subtable input:focus,.toc-subtable select:focus{border-color:var(--primary)}
+.toc-draft-op{width:30px;text-align:center}
+.toc-draft-op button{border:none;background:transparent;color:var(--danger);cursor:pointer;font-size:13px;padding:3px 6px;border-radius:4px}
+.toc-draft-op button:hover{background:rgba(239,68,68,.12)}
+.toc-draft-add{margin-top:2px;border:1px dashed var(--primary);background:transparent;color:var(--primary);font-size:12.5px;padding:6px 12px;border-radius:var(--radius-sm);cursor:pointer;font-weight:600}
+.toc-draft-add:hover{background:var(--primary-light)}
+.toc-draft-empty{text-align:center;color:var(--text3) !important;padding:10px 6px !important;font-size:12px}
+#toc-detail-body .toc-subtable{min-width:640px}

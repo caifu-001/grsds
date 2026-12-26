@@ -16,7 +16,9 @@ ALTER TABLE public.toc_customers
   ADD COLUMN IF NOT EXISTS school TEXT DEFAULT '',
   ADD COLUMN IF NOT EXISTS country TEXT DEFAULT '中国',
   ADD COLUMN IF NOT EXISTS province TEXT DEFAULT '',
-  ADD COLUMN IF NOT EXISTS district TEXT DEFAULT '';
+  ADD COLUMN IF NOT EXISTS district TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS family_members JSONB DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS policies JSONB DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_toc_customers_id_card ON public.toc_customers(id_card);
 CREATE INDEX IF NOT EXISTS idx_toc_customers_region  ON public.toc_customers(country, province, city, district);

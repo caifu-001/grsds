@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS public.toc_customers (
   school TEXT DEFAULT '',
   notes TEXT DEFAULT '',
 
+  -- 家庭状况（家庭成员明细，多行）[{name,gender,relation,id_card,contact,occupation,annual_income}]
+  family_members JSONB DEFAULT '[]'::jsonb,
+  -- 保障状况（保单明细，多行）[{ins_name,applicant,insured,beneficiary,premium,coverage,pay_period,cover_period}]
+  policies JSONB DEFAULT '[]'::jsonb,
+
   -- 名单来源（来源代号 A~J）
   source_code TEXT DEFAULT '',
 
