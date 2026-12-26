@@ -19,7 +19,10 @@ CREATE TABLE IF NOT EXISTS public.toc_customers (
   wechat TEXT DEFAULT '',
   email TEXT DEFAULT '',
   gender TEXT DEFAULT '',
-  city TEXT DEFAULT '',
+  country TEXT DEFAULT '中国',           -- 国家（中国按国家行政区划选择省/市/区县）
+  province TEXT DEFAULT '',              -- 省 / 自治区 / 直辖市 / 特别行政区
+  city TEXT DEFAULT '',                  -- 市 / 自治州 / 盟（直辖市与港澳记为该省级名称，海外可手输）
+  district TEXT DEFAULT '',              -- 区县 / 市辖区 / 旗
   address TEXT DEFAULT '',
   id_card TEXT DEFAULT '',
   age INTEGER,
@@ -58,6 +61,7 @@ CREATE TABLE IF NOT EXISTS public.toc_customers (
 CREATE INDEX IF NOT EXISTS idx_toc_customers_company ON public.toc_customers(company_id, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_toc_customers_grade   ON public.toc_customers(grade);
 CREATE INDEX IF NOT EXISTS idx_toc_customers_phone   ON public.toc_customers(phone);
+CREATE INDEX IF NOT EXISTS idx_toc_customers_region  ON public.toc_customers(country, province, city, district);
 
 ALTER TABLE public.toc_customers ENABLE ROW LEVEL SECURITY;
 

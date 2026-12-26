@@ -16,7 +16,12 @@ var tocLocalMode = false;
 var tocLoaded = false;
 var tocSearchTimer = null;
 var tocNewColsReady = null; // null=未检测，true/false=线上表是否已含新增字段
-var TOC_NEW_COLS = ['id_card','age','anniversary','occupation','education','school','email'];
+var TOC_NEW_COLS = ['id_card','age','anniversary','occupation','education','school','email','country','province','district'];
+var tocGeoDict = null;      // 国家行政区划字典（复用 data/geo/regions.json）
+var tocGeoPromise = null;
+var TOC_GEO_V = '20261219cq500157';
+// 省级直接辖区县（直辖市 + 港澳特别行政区）
+var TOC_DIRECT_PROV_CODES = [110000,120000,310000,500000,810000,820000];
 
 // ── 评分表字典（严格照图片录入） ────────────────────────────────────────
 var TOC_SOURCES = [
@@ -32,6 +37,11 @@ var TOC_SOURCES = [
   {code:'J', label:'J 其他'}
 ];
 var TOC_EDUCATIONS = ['小学','初中','高中/中专','大专','本科','硕士','博士','其他'];
+var TOC_COUNTRIES = [
+  '中国','日本','韩国','新加坡','马来西亚','泰国','越南','印度尼西亚','菲律宾','印度',
+  '阿联酋','沙特阿拉伯','土耳其','美国','加拿大','墨西哥','巴西','英国','法国','德国',
+  '意大利','西班牙','荷兰','瑞士','俄罗斯','澳大利亚','新西兰','南非','其他'
+];
 
 // 兼容旧数据（只存代号 A~J）与新数据（存完整标记「A 本人及配偶的亲属」）
 function tocSourceLabel(val){
@@ -63,6 +73,162 @@ function tocOnIdCardInput(){
   var age=tocAgeFromIdCard(id);
   if(ageEl)ageEl.value=age==null?'':age;
   if(hint)hint.textContent=age==null?(id.trim()?'身份证号码格式不正确，无法提取年龄':'输入身份证号后自动提取周岁年龄'):'已从身份证自动提取周岁年龄（'+age+' 岁）';
+}
+
+// ── 国家 / 省 / 市 / 区县 行政区划联动（复用项目本地字典） ─────────────
+function tocLoadGeoDict(){
+  if(tocGeoDict)return Promise.resolve(tocGeoDict);
+  if(!tocGeoPromise){
+    tocGeoPromise=fetch('data/geo/regions.json?v='+TOC_GEO_V,{cache:'force-cache'})
+      .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()})
+      .then(function(d){tocGeoDict=d;return d})
+      .catch(function(e){tocGeoPromise=null;console.warn('[tocGeo]',e);return null});
+  }
+  return tocGeoPromise;
+}
+function tocProvOf(dict,name){
+  if(!dict||!name)return null;
+  var s=String(name).trim();
+  return dict.p.find(function(p){return p.n===s||s.indexOf(p.n)===0})||null;
+}
+function tocCityOf(prov,name){
+  if(!prov||!name)return null;
+  var s=String(name).trim();
+  if(TOC_DIRECT_PROV_CODES.indexOf(prov.c)>=0)return prov.n===s?[prov.n,prov.c,prov.ds||[]]:null;
+  return (prov.cs||[]).find(function(c){return c[0]===s||s.indexOf(c[0])===0})||null;
+}
+function tocCityOptions(prov){
+  if(!prov)return [];
+  if(TOC_DIRECT_PROV_CODES.indexOf(prov.c)>=0)return [[prov.n,prov.n]];
+  return (prov.cs||[]).map(function(c){return [c[0],c[0]]});
+}
+function tocDistrictOptions(prov,city){
+  if(!prov)return [];
+  if(TOC_DIRECT_PROV_CODES.indexOf(prov.c)>=0){
+    // 直辖市 districts 在 ds；港澳特别行政区的区在 cs
+    var dsrc=(prov.ds&&prov.ds.length)?prov.ds:(prov.cs||[]).map(function(c){return [c[0],c[0]]});
+    return dsrc.map(function(d){return [d[0],d[0]]});
+  }
+  var hit=tocCityOf(prov,city);
+  return hit?(hit[2]||[]).map(function(d){return [d[0],d[0]]}):[];
+}
+function tocFillSelect(id,options,val,placeholder){
+  var el=document.getElementById(id);if(!el)return;
+  var found=!val,html='<option value="">'+tocEsc(placeholder||'请选择')+'</option>';
+  options.forEach(function(o){
+    var v=typeof o==='string'?o:o[0],t=typeof o==='string'?o:o[1];
+    if(v===val)found=true;
+    html+='<option value="'+tocEsc(v)+'"'+(v===val?' selected':'')+'>'+tocEsc(t)+'</option>';
+  });
+  // 旧数据里的自由文本不在行政区划内时原样保留，避免编辑后丢失
+  if(val&&!found)html+='<option value="'+tocEsc(val)+'" selected>'+tocEsc(val)+'（原录入值）</option>';
+  el.innerHTML=html;
+  el.value=val||'';
+}
+function tocSelectedCountry(){
+  var sel=document.getElementById('toc-f-country');
+  var c=sel?sel.value:'中国';
+  if(c==='其他')return (document.getElementById('toc-f-country-other')||{}).value||'';
+  return c;
+}
+function tocOnCountryChange(keepRegion){
+  var sel=document.getElementById('toc-f-country');
+  var c=sel?sel.value:'中国';
+  var isCn=c==='中国', isOther=c==='其他';
+  var region=document.getElementById('toc-f-region-row');
+  var otherWrap=document.getElementById('toc-f-country-other-wrap');
+  var overseas=document.getElementById('toc-f-overseas-city-wrap');
+  var overseasInput=document.getElementById('toc-f-overseas-city');
+  if(region)region.classList.toggle('toc-hide',!isCn);
+  if(otherWrap)otherWrap.classList.toggle('toc-hide',!isOther);
+  if(overseas)overseas.classList.toggle('toc-hide',isCn);
+  if(!isCn){
+    if(overseasInput&&!keepRegion&&!(overseasInput.value||'').trim()){
+      var citySel=document.getElementById('toc-f-city');
+      if(citySel&&citySel.value)overseasInput.value=citySel.value;
+    }
+    if(!keepRegion){
+      ['toc-f-province','toc-f-city','toc-f-district'].forEach(function(id){
+        var e=document.getElementById(id);if(e)e.value='';
+      });
+    }
+    return Promise.resolve();
+  }
+  return tocLoadGeoDict().then(function(dict){
+    if(!dict)return;
+    tocFillSelect('toc-f-province',dict.p.map(function(p){return [p.n,p.n]}),
+      keepRegion?(document.getElementById('toc-f-province')||{}).value:'','请选择省 / 直辖市');
+    if(!keepRegion){
+      tocFillSelect('toc-f-city',[],'','请选择市 / 自治州');
+      tocFillSelect('toc-f-district',[],'','请选择区 / 县');
+    }
+  });
+}
+function tocOnProvinceChange(){
+  return tocLoadGeoDict().then(function(dict){
+    if(!dict)return;
+    var p=(document.getElementById('toc-f-province')||{}).value||'';
+    var prov=tocProvOf(dict,p);
+    var cities=tocCityOptions(prov);
+    var currentCity=(document.getElementById('toc-f-city')||{}).value||'';
+    // 直辖市 / 港澳：市一级自动填为省级名称，直接列出区县
+    if(prov&&TOC_DIRECT_PROV_CODES.indexOf(prov.c)>=0){
+      tocFillSelect('toc-f-city',cities,prov.n,'');
+    }else{
+      tocFillSelect('toc-f-city',cities,currentCity,'请选择市 / 自治州');
+    }
+    return tocOnCityChange();
+  });
+}
+function tocOnCityChange(){
+  return tocLoadGeoDict().then(function(dict){
+    if(!dict)return;
+    var p=(document.getElementById('toc-f-province')||{}).value||'';
+    var c=(document.getElementById('toc-f-city')||{}).value||'';
+    var prov=tocProvOf(dict,p);
+    var dists=tocDistrictOptions(prov,c);
+    tocFillSelect('toc-f-district',dists,(document.getElementById('toc-f-district')||{}).value||'',
+      dists.length?'请选择区 / 县':'无下辖区县（可留空）');
+  });
+}
+function tocInitRegionFields(row){
+  var country=row.country||'中国';
+  var sel=document.getElementById('toc-f-country');
+  var other=document.getElementById('toc-f-country-other');
+  var overseas=document.getElementById('toc-f-overseas-city');
+  var known=TOC_COUNTRIES.indexOf(country)>=0;
+  if(known){if(sel)sel.value=country;if(other)other.value=''}
+  else{if(sel)sel.value='其他';if(other)other.value=country}
+  if(overseas)overseas.value=country==='中国'?'':(row.city||'');
+  return tocOnCountryChange(true).then(function(){
+    if(country!=='中国')return;
+    return tocLoadGeoDict().then(function(dict){
+      if(!dict)return;
+      var provName=row.province||'';
+      var prov=tocProvOf(dict,provName);
+      // 兼容旧数据：只有手填城市时，尽量按字典反推所属省
+      if(!prov&&row.city)prov=tocProvOf(dict,row.city);
+      if(!prov&&row.city){
+        dict.p.some(function(p){
+          if((p.cs||[]).some(function(c){return c[0]===row.city||row.city.indexOf(c[0])===0})||(p.ds||[]).some(function(d){return d[0]===row.city})){
+            prov=p;return true;
+          }
+          return false;
+        });
+      }
+      if(prov)provName=prov.n;
+      tocFillSelect('toc-f-province',dict.p.map(function(p){return [p.n,p.n]}),provName,'请选择省 / 直辖市');
+      if(!prov){tocFillSelect('toc-f-city',[],row.city||'','请选择市 / 自治州');return}
+      tocFillSelect('toc-f-city',tocCityOptions(prov),row.city||(TOC_DIRECT_PROV_CODES.indexOf(prov.c)>=0?prov.n:''),'请选择市 / 自治州');
+      tocFillSelect('toc-f-district',tocDistrictOptions(prov,(document.getElementById('toc-f-city')||{}).value||''),row.district||'','请选择区 / 县');
+    });
+  });
+}
+function tocRegionText(r){
+  var parts=[],seen={};
+  function add(x){x=String(x||'').trim();if(x&&!seen[x]){seen[x]=1;parts.push(x)}}
+  add(r.country);add(r.province);add(r.city);add(r.district);
+  return parts.join(' ');
 }
 
 var TOC_SCORE_FIELDS = [
@@ -275,7 +441,10 @@ function tocPayload(row){
     wechat:row.wechat||'',
     email:row.email||'',
     gender:row.gender||'',
+    country:row.country||'中国',
+    province:row.province||'',
     city:row.city||'',
+    district:row.district||'',
     address:row.address||'',
     id_card:row.id_card||'',
     age:row.age===''||row.age==null?null:Number(row.age),
@@ -317,6 +486,10 @@ function tocFillFilterOptions(){
   fill('toc-source-filter',TOC_SOURCES.map(function(s){return s.label}),function(){return '来源'});
   fill('toc-industry-filter',TOC_INDUSTRIES,function(){return '行业'});
   fill('toc-career-filter',TOC_CAREERS,function(){return '职业背景'});
+  tocLoadGeoDict().then(function(dict){
+    if(!dict)return;
+    fill('toc-province-filter',dict.p.map(function(p){return p.n}),function(){return '省份'});
+  });
 }
 function tocOnSearch(){
   clearTimeout(tocSearchTimer);
@@ -329,14 +502,16 @@ function tocFilteredRows(){
   var s=(document.getElementById('toc-source-filter')||{}).value||'all';
   var ind=(document.getElementById('toc-industry-filter')||{}).value||'all';
   var car=(document.getElementById('toc-career-filter')||{}).value||'all';
+  var pr=(document.getElementById('toc-province-filter')||{}).value||'all';
   var sort=(document.getElementById('toc-sort')||{}).value||'score';
   var rows=tocRows.filter(function(r){
     if(g!=='all'&&tocCalc(r).grade!==g)return false;
     if(s!=='all'&&tocSourceLabel(r.source_code)!==s)return false;
     if(ind!=='all'&&r.industry!==ind)return false;
     if(car!=='all'&&r.career_background!==car)return false;
+    if(pr!=='all'&&r.province!==pr)return false;
     if(kw){
-      var hay=[r.name,r.phone,r.wechat,r.email,r.city,r.address,r.id_card,r.age,r.anniversary,
+      var hay=[r.name,r.phone,r.wechat,r.email,r.country,r.province,r.city,r.district,r.address,r.id_card,r.age,r.anniversary,
         r.occupation,r.education,r.school,r.notes,r.industry,r.career_background,tocSourceLabel(r.source_code)]
         .join(' ').toLowerCase();
       if(hay.indexOf(kw)<0)return false;
@@ -400,7 +575,7 @@ function tocCardHtml(r){
       (r.wechat?'<span>💬 '+tocEsc(r.wechat)+'</span>':'')+
       (r.email?'<span>✉ '+tocEsc(r.email)+'</span>':'')+
       (r.age!=null&&r.age!==''?'<span>🎂 '+tocEsc(r.age)+'岁</span>':'')+
-      (r.city?'<span>📍 '+tocEsc(r.city)+'</span>':'')+
+      (tocRegionText(r)?'<span>📍 '+tocEsc(tocRegionText(r))+'</span>':'')+
     '</div>'+
     (r.id_card?'<div class="toc-card-id">🪪 '+tocEsc(tocMaskIdCard(r.id_card))+'</div>':'')+
     (tags.length?'<div class="toc-card-tags">'+tags.map(function(t){return '<span class="toc-tag">'+tocEsc(t)+'</span>'}).join('')+'</div>':'')+
@@ -466,8 +641,18 @@ function tocOpenForm(id){
     '<div class="toc-field"><label>邮箱</label><input id="toc-f-email" type="email" value="'+tocEsc(row.email||'')+'" placeholder="邮箱地址"></div>'+
     '<div class="toc-field"><label>性别</label><select id="toc-f-gender"><option value="">请选择</option>'+
       TOC_GENDERS.map(function(g){return '<option value="'+g+'"'+(row.gender===g?' selected':'')+'>'+g+'</option>'}).join('')+'</select></div>'+
-    '<div class="toc-field"><label>所在城市</label><input id="toc-f-city" value="'+tocEsc(row.city||'')+'" placeholder="城市"></div>'+
-    '<div class="toc-field"><label>地址</label><input id="toc-f-address" value="'+tocEsc(row.address||'')+'" placeholder="详细地址"></div>'+
+    '<div class="toc-field"><label>国家</label><select id="toc-f-country" onchange="tocOnCountryChange()">'+
+      TOC_COUNTRIES.map(function(c){return '<option value="'+tocEsc(c)+'"'+(c===(row.country||'中国')?' selected':'')+'>'+tocEsc(c)+'</option>'}).join('')+'</select></div>'+
+    '<div class="toc-field toc-hide" id="toc-f-country-other-wrap"><label>国家名称（自填）</label>'+
+      '<input id="toc-f-country-other" value="'+tocEsc((row.country&&TOC_COUNTRIES.indexOf(row.country)<0)?row.country:'')+'" placeholder="输入国家/地区名称"></div>'+
+    '<div class="toc-region-row" id="toc-f-region-row">'+
+      '<div class="toc-field"><label>省 / 直辖市 / 自治区</label><select id="toc-f-province" onchange="tocOnProvinceChange()"><option value="">加载行政区划中…</option></select></div>'+
+      '<div class="toc-field"><label>市 / 自治州 / 盟</label><select id="toc-f-city" onchange="tocOnCityChange()"><option value="">请选择</option></select></div>'+
+      '<div class="toc-field"><label>区 / 县</label><select id="toc-f-district"><option value="">请选择</option></select></div>'+
+    '</div>'+
+    '<div class="toc-field toc-hide" id="toc-f-overseas-city-wrap"><label>城市 / 地区</label>'+
+      '<input id="toc-f-overseas-city" value="'+tocEsc(row.country&&row.country!=='中国'?(row.city||''):'')+'" placeholder="城市 / 地区"></div>'+
+    '<div class="toc-field"><label>详细地址</label><input id="toc-f-address" value="'+tocEsc(row.address||'')+'" placeholder="街道、门牌号等详细地址"></div>'+
     '</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🪪 身份与家庭</div><div class="toc-field-grid">'+
     '<div class="toc-field"><label>身份证号码</label><input id="toc-f-id_card" value="'+tocEsc(row.id_card||'')+'" placeholder="18 位身份证号码" maxlength="18" oninput="tocOnIdCardInput()"></div>'+
@@ -496,6 +681,7 @@ function tocOpenForm(id){
   tocOnIdCardInput();
   tocRecalcPreview();
   document.getElementById('toc-form-modal').classList.remove('hidden');
+  tocInitRegionFields(row);
 }
 function tocCloseForm(){
   var m=document.getElementById('toc-form-modal');if(m)m.classList.add('hidden');
@@ -503,9 +689,13 @@ function tocCloseForm(){
 }
 function tocReadForm(){
   function v(id){var e=document.getElementById('toc-f-'+id);return e?e.value.trim():''}
+  var country=tocSelectedCountry()||'中国';
+  var city=country==='中国'?v('city'):(document.getElementById('toc-f-overseas-city')||{}).value.trim();
   var row={
     name:v('name'), phone:v('phone'), wechat:v('wechat'), email:v('email'), gender:v('gender'),
-    city:v('city'), address:v('address'), id_card:v('id_card'), anniversary:v('anniversary'),
+    country:country, province:country==='中国'?v('province'):'', city:city,
+    district:country==='中国'?v('district'):'',
+    address:v('address'), id_card:v('id_card'), anniversary:v('anniversary'),
     source_code:v('source'), industry:v('industry'), career_background:v('career'),
     occupation:v('occupation'), education:v('education'), school:v('school'),
     referral_ability:v('referral'),
@@ -530,7 +720,7 @@ async function tocSave(){
   if(row.id_card&&tocAgeFromIdCard(row.id_card)==null){showToast('身份证号码格式不正确（支持 18 位或 15 位）');var e2=document.getElementById('toc-f-id_card');if(e2)e2.focus();return}
   if(!tocLocalMode)await tocDetectNewCols();
   if(!tocLocalMode&&tocNewColsReady===false){
-    var filledNew=TOC_NEW_COLS.filter(function(k){return row[k]!==''&&row[k]!=null});
+    var filledNew=TOC_NEW_COLS.filter(function(k){return !(k==='country'&&row[k]==='中国')&&row[k]!==''&&row[k]!=null});
     if(filledNew.length){showToast('新增字段尚未建列，请先执行 sql/toc_customers_add_fields.sql 后刷新页面','error');return}
   }
   var payload=tocPayload(row);
@@ -596,7 +786,7 @@ function tocOpenDetail(id){
   var body=document.getElementById('toc-detail-body');if(!body)return;
   body.innerHTML=
     '<div class="toc-detail-hero"><div><div class="toc-detail-name">'+tocEsc(r.name||'未命名')+'</div>'+
-      '<div class="toc-detail-sub">'+[r.phone?('📞 '+tocEsc(r.phone)):'',r.wechat?('💬 '+tocEsc(r.wechat)):'',r.email?('✉ '+tocEsc(r.email)):'',r.age!=null&&r.age!==''?(tocEsc(r.age)+'岁'):'',r.city?('📍 '+tocEsc(r.city)):''].filter(Boolean).join('　')+'</div></div>'+
+      '<div class="toc-detail-sub">'+[r.phone?('📞 '+tocEsc(r.phone)):'',r.wechat?('💬 '+tocEsc(r.wechat)):'',r.email?('✉ '+tocEsc(r.email)):'',r.age!=null&&r.age!==''?(tocEsc(r.age)+'岁'):'',tocRegionText(r)?('📍 '+tocEsc(tocRegionText(r))):''].filter(Boolean).join('　')+'</div></div>'+
       '<div class="toc-detail-score">'+tocGradeBadge(c.grade)+'<div><b>'+c.total+'</b> / '+TOC_MAX_SCORE+' 分</div></div></div>'+
     '<div class="toc-form-sec"><div class="toc-sec-title">⭐ 评分明细</div>'+
       '<table class="toc-rule-table"><thead><tr><th>项目</th><th>选项</th><th>得分</th></tr></thead><tbody>'+rowsHtml+
@@ -606,6 +796,10 @@ function tocOpenDetail(id){
       '<div class="toc-kv-grid">'+
         '<div><span>名单来源</span><b>'+tocEsc(src||'未填写')+'</b></div>'+
         '<div><span>性别</span><b>'+tocEsc(r.gender||'未填写')+'</b></div>'+
+        '<div><span>国家</span><b>'+tocEsc(r.country||'未填写')+'</b></div>'+
+        '<div><span>省 / 直辖市</span><b>'+tocEsc(r.province||'未填写')+'</b></div>'+
+        '<div><span>市 / 自治州</span><b>'+tocEsc(r.city||'未填写')+'</b></div>'+
+        '<div><span>区 / 县</span><b>'+tocEsc(r.district||'未填写')+'</b></div>'+
         '<div><span>身份证号码</span><b>'+tocEsc(r.id_card||'未填写')+'</b></div>'+
         '<div><span>年龄（身份证提取）</span><b>'+(r.age!=null&&r.age!==''?tocEsc(r.age)+' 岁':'未填写')+'</b></div>'+
         '<div><span>结婚纪念日</span><b>'+tocEsc(r.anniversary||'未填写')+'</b></div>'+

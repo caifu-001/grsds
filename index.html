@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👔</text></svg>">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-<link rel="stylesheet" href="css/app.css?v=01148c29">
+<link rel="stylesheet" href="css/app.css?v=0cba3dac">
 
 <!-- 百度地图改为按需加载（见 js/app_v2.js 的 ensureBaiduMap），避免首屏同步阻塞 -->
 </head>
@@ -169,6 +169,7 @@
     <select id="toc-source-filter" onchange="tocRender()" title="按名单来源筛选"><option value="all">全部来源</option></select>
     <select id="toc-industry-filter" onchange="tocRender()" title="按行业筛选"><option value="all">全部行业</option></select>
     <select id="toc-career-filter" onchange="tocRender()" title="按职业背景筛选"><option value="all">全部职业背景</option></select>
+    <select id="toc-province-filter" onchange="tocRender()" title="按省份筛选"><option value="all">全部省份</option></select>
     <select id="toc-sort" onchange="tocRender()" title="排序方式"><option value="score">评分从高到低</option><option value="updated">最近修改</option><option value="created">最近创建</option><option value="name">姓名 A→Z</option></select>
     <button type="button" class="btn btn-primary toc-add-btn" onclick="tocOpenForm()">＋ 新增客户</button>
    </div>
@@ -2346,7 +2347,7 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 <script src="js/modules/20-tender-news.js?v=84cd865f"></script>
 <script src="js/modules/21-insights.js?v=73bc3160"></script>
 <script src="js/modules/22-client-map.js?v=91e11c13"></script>
-<script src="js/modules/23-toc-crm.js?v=82ca429f"></script>
+<script src="js/modules/23-toc-crm.js?v=e3f6f12b"></script>
 
 
 <!-- ===== END service-view ===== -->
