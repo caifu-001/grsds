@@ -16,7 +16,7 @@ var tocLocalMode = false;
 var tocLoaded = false;
 var tocSearchTimer = null;
 var tocNewColsReady = null; // null=未检测，true/false=线上表是否已含新增字段
-var TOC_NEW_COLS = ['id_card','age','anniversary','occupation','education','school','email','country','province','district'];
+var TOC_NEW_COLS = ['id_card','age','birthday','anniversary','occupation','education','school','email','country','province','district'];
 var tocGeoDict = null;      // 国家行政区划字典（复用 data/geo/regions.json）
 var tocGeoPromise = null;
 var TOC_GEO_V = '20261219cq500157';
@@ -49,16 +49,32 @@ function tocSourceLabel(val){
   var hit=TOC_SOURCES.find(function(x){return x.code===val||x.label===val});
   return hit?hit.label:String(val);
 }
+// 从身份证号提取出生日期 YYYY-MM-DD（支持 18 位与 15 位）
+function tocBirthdayFromIdCard(id){
+  var s=String(id||'').trim().toUpperCase(),y,m,d;
+  if(/^\d{17}[\dX]$/.test(s)){y=s.slice(6,10);m=s.slice(10,12);d=s.slice(12,14)}
+  else if(/^\d{15}$/.test(s)){y=String(1900+(+s.slice(6,8)));m=s.slice(8,10);d=s.slice(10,12)}
+  else return '';
+  var mm=+m,dd=+d;
+  if(+y<1900||mm<1||mm>12||dd<1||dd>31)return '';
+  var dt=new Date(+y,mm-1,dd);
+  if(dt.getFullYear()!==+y||dt.getMonth()!==mm-1||dt.getDate()!==dd)return '';
+  return y+'-'+m+'-'+d;
+}
+// 从出生日期（YYYY-MM-DD）计算周岁年龄
+function tocAgeFromBirthday(bd){
+  var m=String(bd||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m)return null;
+  var y=+m[1],mo=+m[2],d=+m[3],now=new Date();
+  if(mo<1||mo>12||d<1||d>31)return null;
+  var age=now.getFullYear()-y;
+  if(now.getMonth()+1<mo||(now.getMonth()+1===mo&&now.getDate()<d))age--;
+  return (age>=0&&age<130)?age:null;
+}
 // 从身份证号提取周岁年龄（支持 18 位与 15 位）
 function tocAgeFromIdCard(id){
-  var s=String(id||'').trim().toUpperCase(),y,m,d;
-  if(/^\d{17}[\dX]$/.test(s)){y=+s.slice(6,10);m=+s.slice(10,12);d=+s.slice(12,14)}
-  else if(/^\d{15}$/.test(s)){y=1900+(+s.slice(6,8));m=+s.slice(8,10);d=+s.slice(10,12)}
-  else return null;
-  if(m<1||m>12||d<1||d>31)return null;
-  var now=new Date(),age=now.getFullYear()-y;
-  if(now.getMonth()+1<m||(now.getMonth()+1===m&&now.getDate()<d))age--;
-  return (age>=0&&age<130)?age:null;
+  var bd=tocBirthdayFromIdCard(id);
+  return bd?tocAgeFromBirthday(bd):null;
 }
 function tocMaskIdCard(id){
   var s=String(id||'').trim();
@@ -69,10 +85,24 @@ function tocMaskIdCard(id){
 function tocOnIdCardInput(){
   var id=(document.getElementById('toc-f-id_card')||{}).value||'';
   var ageEl=document.getElementById('toc-f-age');
+  var bdEl=document.getElementById('toc-f-birthday');
   var hint=document.getElementById('toc-f-age-hint');
-  var age=tocAgeFromIdCard(id);
-  if(ageEl)ageEl.value=age==null?'':age;
-  if(hint)hint.textContent=age==null?(id.trim()?'身份证号码格式不正确，无法提取年龄':'输入身份证号后自动提取周岁年龄'):'已从身份证自动提取周岁年龄（'+age+' 岁）';
+  var bd=tocBirthdayFromIdCard(id);
+  var age=bd?tocAgeFromBirthday(bd):null;
+  if(bd){if(ageEl)ageEl.value=age;if(bdEl)bdEl.value=bd}
+  if(hint)hint.textContent=bd?('已从身份证自动提取：生日 '+bd+'，'+age+' 岁'):(id.trim()?'身份证号码格式不正确，无法提取生日/年龄，可手动填写':'未填身份证时，可直接手动填写生日与年龄');
+}
+function tocOnBirthdayChange(){
+  var bd=(document.getElementById('toc-f-birthday')||{}).value||'';
+  var ageEl=document.getElementById('toc-f-age');
+  var hint=document.getElementById('toc-f-age-hint');
+  var age=tocAgeFromBirthday(bd);
+  if(age!=null){
+    if(ageEl)ageEl.value=age;
+    if(hint)hint.textContent='已按生日自动计算周岁年龄，也可手动修改年龄';
+  }else if(hint){
+    hint.textContent='未填身份证时，可直接手动填写生日与年龄';
+  }
 }
 
 // ── 国家 / 省 / 市 / 区县 行政区划联动（复用项目本地字典） ─────────────
@@ -381,6 +411,9 @@ async function tocDetectNewCols(force){
       el.innerHTML='<div><b>⚠️ ToC 新增字段尚未建列</b>：请在 Supabase SQL Editor 执行 <code>sql/toc_customers_add_fields.sql</code>，然后点右侧按钮重新检测。</div>'+
         '<button type="button" class="btn btn-primary" onclick="tocDetectNewCols(true).then(function(){tocLoad(true)})">↻ 重新检测</button>';
     }
+  }else if(tocNewColsReady&&!tocLocalMode){
+    var el2=document.getElementById('toc-db-warn');
+    if(el2&&/新增字段尚未建列/.test(el2.innerHTML))el2.classList.add('hidden');
   }
   return tocNewColsReady;
 }
@@ -448,7 +481,8 @@ function tocPayload(row){
     address:row.address||'',
     id_card:row.id_card||'',
     age:row.age===''||row.age==null?null:Number(row.age),
-    anniversary:row.anniversary||'',
+    birthday:row.birthday||null,
+    anniversary:row.anniversary||null,
     occupation:row.occupation||'',
     education:row.education||'',
     school:row.school||'',
@@ -511,7 +545,7 @@ function tocFilteredRows(){
     if(car!=='all'&&r.career_background!==car)return false;
     if(pr!=='all'&&r.province!==pr)return false;
     if(kw){
-      var hay=[r.name,r.phone,r.wechat,r.email,r.country,r.province,r.city,r.district,r.address,r.id_card,r.age,r.anniversary,
+      var hay=[r.name,r.phone,r.wechat,r.email,r.country,r.province,r.city,r.district,r.address,r.id_card,r.age,r.birthday,r.anniversary,
         r.occupation,r.education,r.school,r.notes,r.industry,r.career_background,tocSourceLabel(r.source_code)]
         .join(' ').toLowerCase();
       if(hay.indexOf(kw)<0)return false;
@@ -656,7 +690,8 @@ function tocOpenForm(id){
     '</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🪪 身份与家庭</div><div class="toc-field-grid">'+
     '<div class="toc-field"><label>身份证号码</label><input id="toc-f-id_card" value="'+tocEsc(row.id_card||'')+'" placeholder="18 位身份证号码" maxlength="18" oninput="tocOnIdCardInput()"></div>'+
-    '<div class="toc-field"><label>年龄（从身份证自动提取）</label><input id="toc-f-age" type="number" readonly value="'+tocEsc(row.age!=null?row.age:'')+'" placeholder="自动计算"><small id="toc-f-age-hint" class="toc-field-hint"></small></div>'+
+    '<div class="toc-field"><label>生日（可手动输入）</label><input id="toc-f-birthday" type="date" value="'+tocEsc(row.birthday||'')+'" onchange="tocOnBirthdayChange()"></div>'+
+    '<div class="toc-field"><label>年龄（周岁，可手动输入）</label><input id="toc-f-age" type="number" min="0" max="129" value="'+tocEsc(row.age!=null?row.age:'')+'" placeholder="填生日/身份证自动算，也可手填"><small id="toc-f-age-hint" class="toc-field-hint"></small></div>'+
     '<div class="toc-field"><label>结婚纪念日（可选）</label><input id="toc-f-anniversary" type="date" value="'+tocEsc(row.anniversary||'')+'"></div>'+
     '</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🔗 名单来源（来源代号 + 备注）</div><div class="toc-field-grid">'+
@@ -695,14 +730,15 @@ function tocReadForm(){
     name:v('name'), phone:v('phone'), wechat:v('wechat'), email:v('email'), gender:v('gender'),
     country:country, province:country==='中国'?v('province'):'', city:city,
     district:country==='中国'?v('district'):'',
-    address:v('address'), id_card:v('id_card'), anniversary:v('anniversary'),
+    address:v('address'), id_card:v('id_card'), birthday:v('birthday'), anniversary:v('anniversary'),
     source_code:v('source'), industry:v('industry'), career_background:v('career'),
     occupation:v('occupation'), education:v('education'), school:v('school'),
     referral_ability:v('referral'),
     notes:(document.getElementById('toc-f-notes')||{}).value||''
   };
-  var autoAge=tocAgeFromIdCard(row.id_card);
-  row.age=autoAge==null?'':autoAge;
+  // 年龄以输入框为准：填了身份证/生日会自动算好并填入，也可手动修改
+  var ageRaw=v('age');
+  row.age=ageRaw===''?'':Number(ageRaw);
   TOC_SCORE_FIELDS.forEach(function(f){row[f.key]=v(f.key)});
   return row;
 }
@@ -718,7 +754,10 @@ async function tocSave(){
   var row=tocReadForm();
   if(!row.name){showToast('请填写客户姓名');var e=document.getElementById('toc-f-name');if(e)e.focus();return}
   if(row.id_card&&tocAgeFromIdCard(row.id_card)==null){showToast('身份证号码格式不正确（支持 18 位或 15 位）');var e2=document.getElementById('toc-f-id_card');if(e2)e2.focus();return}
+  if(row.age!==''&&(isNaN(row.age)||row.age<0||row.age>129||Math.floor(row.age)!==row.age)){showToast('年龄请填写 0-129 的整数');var e3=document.getElementById('toc-f-age');if(e3)e3.focus();return}
   if(!tocLocalMode)await tocDetectNewCols();
+  // 之前检测缺列时，保存前强制重检一次：用户刚执行完 SQL 可直接保存，无需刷新
+  if(!tocLocalMode&&tocNewColsReady===false)await tocDetectNewCols(true);
   if(!tocLocalMode&&tocNewColsReady===false){
     var filledNew=TOC_NEW_COLS.filter(function(k){return !(k==='country'&&row[k]==='中国')&&row[k]!==''&&row[k]!=null});
     if(filledNew.length){showToast('新增字段尚未建列，请先执行 sql/toc_customers_add_fields.sql 后刷新页面','error');return}
@@ -746,9 +785,10 @@ async function tocSave(){
   }else{
     var r=await sb.from('toc_customers').insert(payload).select('*').single();
     if(r.error){
+      console.error('[tocSave] direct insert failed:',r.error);
       // 直连 RLS 受限时回退代理通道
       var a=await callAdmin('insert','toc_customers',{payload:payload});
-      if(a&&a.error){showToast('保存失败：'+a.error.message,'error');return}
+      if(a&&a.error){console.error('[tocSave] admin insert failed:',a.error);showToast('保存失败：'+a.error.message,'error');return}
       tocRows.unshift(Object.assign({id:a.data&&a.data.id},payload));
     }else{
       tocRows.unshift(r.data||Object.assign({id:'tmp-'+Date.now()},payload));
@@ -801,7 +841,8 @@ function tocOpenDetail(id){
         '<div><span>市 / 自治州</span><b>'+tocEsc(r.city||'未填写')+'</b></div>'+
         '<div><span>区 / 县</span><b>'+tocEsc(r.district||'未填写')+'</b></div>'+
         '<div><span>身份证号码</span><b>'+tocEsc(r.id_card||'未填写')+'</b></div>'+
-        '<div><span>年龄（身份证提取）</span><b>'+(r.age!=null&&r.age!==''?tocEsc(r.age)+' 岁':'未填写')+'</b></div>'+
+        '<div><span>生日</span><b>'+tocEsc(r.birthday||'未填写')+'</b></div>'+
+        '<div><span>年龄</span><b>'+(r.age!=null&&r.age!==''?tocEsc(r.age)+' 岁':'未填写')+'</b></div>'+
         '<div><span>结婚纪念日</span><b>'+tocEsc(r.anniversary||'未填写')+'</b></div>'+
         '<div><span>邮箱</span><b>'+tocEsc(r.email||'未填写')+'</b></div>'+
         '<div><span>行业</span><b>'+tocEsc(r.industry||'未填写')+'</b></div>'+

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS public.toc_customers (
   address TEXT DEFAULT '',
   id_card TEXT DEFAULT '',
   age INTEGER,
+  birthday DATE,                         -- 生日（可由身份证自动提取，也可手动输入）
   anniversary DATE,
   occupation TEXT DEFAULT '',
   education TEXT DEFAULT '',
