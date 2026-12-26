@@ -15,20 +15,55 @@ var tocDetailId = null;
 var tocLocalMode = false;
 var tocLoaded = false;
 var tocSearchTimer = null;
+var tocNewColsReady = null; // null=未检测，true/false=线上表是否已含新增字段
+var TOC_NEW_COLS = ['id_card','age','anniversary','occupation','education','school','email'];
 
 // ── 评分表字典（严格照图片录入） ────────────────────────────────────────
 var TOC_SOURCES = [
-  {code:'A', label:'A. 本人及配偶的亲属'},
-  {code:'B', label:'B. 同学及校友'},
-  {code:'C', label:'C. 本人及配偶的朋友'},
-  {code:'D', label:'D. 邻居'},
-  {code:'E', label:'E. 以前的同事、主管'},
-  {code:'F', label:'F. 合作伙伴（顾客）'},
-  {code:'G', label:'G. 社团成员'},
-  {code:'H', label:'H. 宗教信仰认识的人'},
-  {code:'I', label:'I. 日常生活往来的人'},
-  {code:'J', label:'J. 其他'}
+  {code:'A', label:'A 本人及配偶的亲属'},
+  {code:'B', label:'B 同学及校友'},
+  {code:'C', label:'C 本人及配偶的朋友'},
+  {code:'D', label:'D 邻居'},
+  {code:'E', label:'E 以前的同事、主管'},
+  {code:'F', label:'F 合作伙伴（顾客）'},
+  {code:'G', label:'G 社团成员'},
+  {code:'H', label:'H 宗教信仰认识的人'},
+  {code:'I', label:'I 日常生活往来的人'},
+  {code:'J', label:'J 其他'}
 ];
+var TOC_EDUCATIONS = ['小学','初中','高中/中专','大专','本科','硕士','博士','其他'];
+
+// 兼容旧数据（只存代号 A~J）与新数据（存完整标记「A 本人及配偶的亲属」）
+function tocSourceLabel(val){
+  if(!val)return '';
+  var hit=TOC_SOURCES.find(function(x){return x.code===val||x.label===val});
+  return hit?hit.label:String(val);
+}
+// 从身份证号提取周岁年龄（支持 18 位与 15 位）
+function tocAgeFromIdCard(id){
+  var s=String(id||'').trim().toUpperCase(),y,m,d;
+  if(/^\d{17}[\dX]$/.test(s)){y=+s.slice(6,10);m=+s.slice(10,12);d=+s.slice(12,14)}
+  else if(/^\d{15}$/.test(s)){y=1900+(+s.slice(6,8));m=+s.slice(8,10);d=+s.slice(10,12)}
+  else return null;
+  if(m<1||m>12||d<1||d>31)return null;
+  var now=new Date(),age=now.getFullYear()-y;
+  if(now.getMonth()+1<m||(now.getMonth()+1===m&&now.getDate()<d))age--;
+  return (age>=0&&age<130)?age:null;
+}
+function tocMaskIdCard(id){
+  var s=String(id||'').trim();
+  if(s.length>=18)return s.slice(0,6)+'********'+s.slice(-4);
+  if(s.length===15)return s.slice(0,6)+'*****'+s.slice(-4);
+  return s;
+}
+function tocOnIdCardInput(){
+  var id=(document.getElementById('toc-f-id_card')||{}).value||'';
+  var ageEl=document.getElementById('toc-f-age');
+  var hint=document.getElementById('toc-f-age-hint');
+  var age=tocAgeFromIdCard(id);
+  if(ageEl)ageEl.value=age==null?'':age;
+  if(hint)hint.textContent=age==null?(id.trim()?'身份证号码格式不正确，无法提取年龄':'输入身份证号后自动提取周岁年龄'):'已从身份证自动提取周岁年龄（'+age+' 岁）';
+}
 
 var TOC_SCORE_FIELDS = [
   {key:'annual_income', label:'家庭年收入（税前）', options:[
@@ -169,6 +204,20 @@ function tocHideDbWarn(){
   var el=document.getElementById('toc-db-warn');
   if(el)el.classList.add('hidden');
 }
+async function tocDetectNewCols(force){
+  if(tocNewColsReady!==null&&!force)return tocNewColsReady;
+  var r=await sb.from('toc_customers').select(TOC_NEW_COLS.join(',')).limit(1);
+  tocNewColsReady=!r.error;
+  if(!tocNewColsReady&&!tocLocalMode){
+    var el=document.getElementById('toc-db-warn');
+    if(el){
+      el.classList.remove('hidden');
+      el.innerHTML='<div><b>⚠️ ToC 新增字段尚未建列</b>：请在 Supabase SQL Editor 执行 <code>sql/toc_customers_add_fields.sql</code>，然后点右侧按钮重新检测。</div>'+
+        '<button type="button" class="btn btn-primary" onclick="tocDetectNewCols(true).then(function(){tocLoad(true)})">↻ 重新检测</button>';
+    }
+  }
+  return tocNewColsReady;
+}
 async function tocSyncLocal(){
   var locals=tocLocalLoad();
   if(!locals.length){tocLocalMode=false;tocHideDbWarn();await tocLoad(true);showToast('本地无待同步客户');return}
@@ -208,7 +257,7 @@ async function tocLoad(force){
     if(a&&!a.error){
       tocLocalMode=false;
       tocRows=(a.data||[]).filter(function(x){return !x.deleted_at});
-      tocLoaded=true;tocHideDbWarn();tocRender();return;
+      tocLoaded=true;tocHideDbWarn();await tocDetectNewCols();tocRender();return;
     }
     if(/42P01|does not exist|Could not find the table/i.test(String((a&&a.error&&a.error.message)||''))){
       tocLocalMode=true;tocRows=tocLocalLoad();tocLoaded=true;tocShowDbWarn();tocRender();return;
@@ -216,7 +265,7 @@ async function tocLoad(force){
     console.error('[tocLoad]',r.error,a&&a.error);
     showToast('ToC 客户加载失败: '+em,'error');tocRender();return;
   }
-  tocLocalMode=false;tocRows=r.data||[];tocLoaded=true;tocHideDbWarn();tocRender();
+  tocLocalMode=false;tocRows=r.data||[];tocLoaded=true;tocHideDbWarn();await tocDetectNewCols();tocRender();
 }
 function tocPayload(row){
   var p={
@@ -224,9 +273,16 @@ function tocPayload(row){
     name:(row.name||'').trim(),
     phone:row.phone||'',
     wechat:row.wechat||'',
+    email:row.email||'',
     gender:row.gender||'',
     city:row.city||'',
     address:row.address||'',
+    id_card:row.id_card||'',
+    age:row.age===''||row.age==null?null:Number(row.age),
+    anniversary:row.anniversary||'',
+    occupation:row.occupation||'',
+    education:row.education||'',
+    school:row.school||'',
     notes:row.notes||'',
     source_code:row.source_code||'',
     annual_income:row.annual_income||'',
@@ -258,7 +314,7 @@ function tocFillFilterOptions(){
     }).join('');
     el.value=cur||'all';
   }
-  fill('toc-source-filter',TOC_SOURCES,function(){return '来源'});
+  fill('toc-source-filter',TOC_SOURCES.map(function(s){return s.label}),function(){return '来源'});
   fill('toc-industry-filter',TOC_INDUSTRIES,function(){return '行业'});
   fill('toc-career-filter',TOC_CAREERS,function(){return '职业背景'});
 }
@@ -276,11 +332,12 @@ function tocFilteredRows(){
   var sort=(document.getElementById('toc-sort')||{}).value||'score';
   var rows=tocRows.filter(function(r){
     if(g!=='all'&&tocCalc(r).grade!==g)return false;
-    if(s!=='all'&&r.source_code!==s)return false;
+    if(s!=='all'&&tocSourceLabel(r.source_code)!==s)return false;
     if(ind!=='all'&&r.industry!==ind)return false;
     if(car!=='all'&&r.career_background!==car)return false;
     if(kw){
-      var hay=[r.name,r.phone,r.wechat,r.city,r.address,r.notes,r.industry,r.career_background,r.source_code]
+      var hay=[r.name,r.phone,r.wechat,r.email,r.city,r.address,r.id_card,r.age,r.anniversary,
+        r.occupation,r.education,r.school,r.notes,r.industry,r.career_background,tocSourceLabel(r.source_code)]
         .join(' ').toLowerCase();
       if(hay.indexOf(kw)<0)return false;
     }
@@ -322,11 +379,13 @@ function tocRender(){
 function tocCardHtml(r){
   var c=tocCalc(r);
   var pct=Math.min(100,Math.round(c.total/TOC_MAX_SCORE*100));
-  var src=TOC_SOURCES.find(function(x){return x.code===r.source_code});
+  var src=tocSourceLabel(r.source_code);
   var tags=[];
-  if(src)tags.push(src.label);
+  if(src)tags.push(src);
   if(r.industry)tags.push(r.industry);
   if(r.career_background)tags.push(r.career_background);
+  if(r.occupation)tags.push(r.occupation);
+  if(r.education)tags.push(r.education);
   if(r.referral_ability)tags.push('推荐：'+r.referral_ability);
   return '<div class="toc-card" onclick="tocOpenDetail(\''+tocEsc(r.id)+'\')">'+
     '<div class="toc-card-top">'+
@@ -339,8 +398,11 @@ function tocCardHtml(r){
     '<div class="toc-card-info">'+
       (r.phone?'<span>📞 '+tocEsc(r.phone)+'</span>':'')+
       (r.wechat?'<span>💬 '+tocEsc(r.wechat)+'</span>':'')+
+      (r.email?'<span>✉ '+tocEsc(r.email)+'</span>':'')+
+      (r.age!=null&&r.age!==''?'<span>🎂 '+tocEsc(r.age)+'岁</span>':'')+
       (r.city?'<span>📍 '+tocEsc(r.city)+'</span>':'')+
     '</div>'+
+    (r.id_card?'<div class="toc-card-id">🪪 '+tocEsc(tocMaskIdCard(r.id_card))+'</div>':'')+
     (tags.length?'<div class="toc-card-tags">'+tags.map(function(t){return '<span class="toc-tag">'+tocEsc(t)+'</span>'}).join('')+'</div>':'')+
     (r.notes?'<div class="toc-card-notes">'+tocEsc(r.notes)+'</div>':'')+
   '</div>';
@@ -349,7 +411,7 @@ function tocCardHtml(r){
 // ── 评分标准页 ──────────────────────────────────────────────────────────
 function tocRenderRules(){
   var el=document.getElementById('toc-panel-rules');if(!el)return;
-  var srcHtml=TOC_SOURCES.map(function(s){return '<tr><td><b>'+s.code+'</b></td><td>'+tocEsc(s.label.replace(/^[A-J]\.\s*/,''))+'</td></tr>'}).join('');
+  var srcHtml=TOC_SOURCES.map(function(s){return '<tr><td><b>'+s.code+'</b></td><td>'+tocEsc(s.label.replace(/^[A-J]\s*/,''))+'</td></tr>'}).join('');
   var scoreHtml=TOC_SCORE_FIELDS.map(function(f){
     return '<tr><td rowspan="'+f.options.length+'" class="toc-rule-cat">'+tocEsc(f.label)+'</td>'+
       '<td>'+tocEsc(f.options[0][0])+'</td><td class="toc-rule-pt">'+f.options[0][1]+'</td></tr>'+
@@ -396,18 +458,24 @@ function tocOpenForm(id){
   var title=document.getElementById('toc-form-title');if(title)title.textContent=id?'编辑 ToC 客户':'新增 ToC 客户';
   var del=document.getElementById('toc-btn-delete');if(del)del.classList.toggle('hidden',!id);
   var body=document.getElementById('toc-form-body');if(!body)return;
-  var srcOpts=TOC_SOURCES.map(function(s){return [s.code,s.label]});
+  var srcOpts=TOC_SOURCES.map(function(s){return [s.label,s.label]});
   var html='<div class="toc-form-sec"><div class="toc-sec-title">📝 基础信息</div><div class="toc-field-grid">'+
     '<div class="toc-field"><label>姓名 *</label><input id="toc-f-name" value="'+tocEsc(row.name||'')+'" placeholder="客户姓名/称呼"></div>'+
     '<div class="toc-field"><label>手机号</label><input id="toc-f-phone" value="'+tocEsc(row.phone||'')+'" placeholder="手机号"></div>'+
     '<div class="toc-field"><label>微信号</label><input id="toc-f-wechat" value="'+tocEsc(row.wechat||'')+'" placeholder="微信号"></div>'+
+    '<div class="toc-field"><label>邮箱</label><input id="toc-f-email" type="email" value="'+tocEsc(row.email||'')+'" placeholder="邮箱地址"></div>'+
     '<div class="toc-field"><label>性别</label><select id="toc-f-gender"><option value="">请选择</option>'+
       TOC_GENDERS.map(function(g){return '<option value="'+g+'"'+(row.gender===g?' selected':'')+'>'+g+'</option>'}).join('')+'</select></div>'+
     '<div class="toc-field"><label>所在城市</label><input id="toc-f-city" value="'+tocEsc(row.city||'')+'" placeholder="城市"></div>'+
     '<div class="toc-field"><label>地址</label><input id="toc-f-address" value="'+tocEsc(row.address||'')+'" placeholder="详细地址"></div>'+
     '</div></div>';
-  html+='<div class="toc-form-sec"><div class="toc-sec-title">🔗 名单来源（来源代号）</div><div class="toc-field-grid">'+
-    tocSelectHtml('toc-f-source','名单来源',srcOpts,row.source_code,false)+'</div></div>';
+  html+='<div class="toc-form-sec"><div class="toc-sec-title">🪪 身份与家庭</div><div class="toc-field-grid">'+
+    '<div class="toc-field"><label>身份证号码</label><input id="toc-f-id_card" value="'+tocEsc(row.id_card||'')+'" placeholder="18 位身份证号码" maxlength="18" oninput="tocOnIdCardInput()"></div>'+
+    '<div class="toc-field"><label>年龄（从身份证自动提取）</label><input id="toc-f-age" type="number" readonly value="'+tocEsc(row.age!=null?row.age:'')+'" placeholder="自动计算"><small id="toc-f-age-hint" class="toc-field-hint"></small></div>'+
+    '<div class="toc-field"><label>结婚纪念日（可选）</label><input id="toc-f-anniversary" type="date" value="'+tocEsc(row.anniversary||'')+'"></div>'+
+    '</div></div>';
+  html+='<div class="toc-form-sec"><div class="toc-sec-title">🔗 名单来源（来源代号 + 备注）</div><div class="toc-field-grid">'+
+    tocSelectHtml('toc-f-source','名单来源',srcOpts,tocSourceLabel(row.source_code),false)+'</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">⭐ 客户评分（7 项计分）</div>'+
     '<div class="toc-preview"><span>当前总分 <b id="toc-preview-score">0</b> / '+TOC_MAX_SCORE+'</span><span id="toc-preview-grade">'+tocGradeBadge('待评分')+'</span></div>'+
     '<div class="toc-field-grid">'+TOC_SCORE_FIELDS.map(function(f){
@@ -416,11 +484,16 @@ function tocOpenForm(id){
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🏷 客户画像（不计分）</div><div class="toc-field-grid">'+
     tocSelectHtml('toc-f-industry','行业',TOC_INDUSTRIES,row.industry,false)+
     tocSelectHtml('toc-f-career','职业背景',TOC_CAREERS,row.career_background,false)+
+    '<div class="toc-field"><label>职业</label><input id="toc-f-occupation" value="'+tocEsc(row.occupation||'')+'" placeholder="具体职业，如工程师"></div>'+
+    '<div class="toc-field"><label>学历</label><input id="toc-f-education" list="toc-edu-list" value="'+tocEsc(row.education||'')+'" placeholder="选择或输入学历">'+
+      '<datalist id="toc-edu-list">'+TOC_EDUCATIONS.map(function(e){return '<option value="'+tocEsc(e)+'">'}).join('')+'</datalist></div>'+
+    '<div class="toc-field"><label>毕业学校</label><input id="toc-f-school" value="'+tocEsc(row.school||'')+'" placeholder="毕业院校"></div>'+
     tocSelectHtml('toc-f-referral','推荐客户的能力',TOC_REFERRALS,row.referral_ability,false)+
     '</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">💬 备注</div>'+
     '<textarea id="toc-f-notes" rows="3" placeholder="记录客户情况、跟进要点...">'+tocEsc(row.notes||'')+'</textarea></div>';
   body.innerHTML=html;
+  tocOnIdCardInput();
   tocRecalcPreview();
   document.getElementById('toc-form-modal').classList.remove('hidden');
 }
@@ -431,11 +504,15 @@ function tocCloseForm(){
 function tocReadForm(){
   function v(id){var e=document.getElementById('toc-f-'+id);return e?e.value.trim():''}
   var row={
-    name:v('name'), phone:v('phone'), wechat:v('wechat'), gender:v('gender'),
-    city:v('city'), address:v('address'), source_code:v('source'),
-    industry:v('industry'), career_background:v('career'), referral_ability:v('referral'),
+    name:v('name'), phone:v('phone'), wechat:v('wechat'), email:v('email'), gender:v('gender'),
+    city:v('city'), address:v('address'), id_card:v('id_card'), anniversary:v('anniversary'),
+    source_code:v('source'), industry:v('industry'), career_background:v('career'),
+    occupation:v('occupation'), education:v('education'), school:v('school'),
+    referral_ability:v('referral'),
     notes:(document.getElementById('toc-f-notes')||{}).value||''
   };
+  var autoAge=tocAgeFromIdCard(row.id_card);
+  row.age=autoAge==null?'':autoAge;
   TOC_SCORE_FIELDS.forEach(function(f){row[f.key]=v(f.key)});
   return row;
 }
@@ -450,7 +527,14 @@ function tocRecalcPreview(){
 async function tocSave(){
   var row=tocReadForm();
   if(!row.name){showToast('请填写客户姓名');var e=document.getElementById('toc-f-name');if(e)e.focus();return}
+  if(row.id_card&&tocAgeFromIdCard(row.id_card)==null){showToast('身份证号码格式不正确（支持 18 位或 15 位）');var e2=document.getElementById('toc-f-id_card');if(e2)e2.focus();return}
+  if(!tocLocalMode)await tocDetectNewCols();
+  if(!tocLocalMode&&tocNewColsReady===false){
+    var filledNew=TOC_NEW_COLS.filter(function(k){return row[k]!==''&&row[k]!=null});
+    if(filledNew.length){showToast('新增字段尚未建列，请先执行 sql/toc_customers_add_fields.sql 后刷新页面','error');return}
+  }
   var payload=tocPayload(row);
+  if(!tocLocalMode&&tocNewColsReady===false)TOC_NEW_COLS.forEach(function(k){delete payload[k]});
   if(currentUser&&currentUser.id&&!tocEditId)payload.created_by=currentUser.id;
   if(tocLocalMode){
     if(tocEditId){
@@ -504,7 +588,7 @@ function tocOpenDetail(id){
   tocDetailId=id;
   var c=tocCalc(r);
   var dt=document.getElementById('toc-detail-title');if(dt)dt.textContent=r.name||'客户详情';
-  var src=TOC_SOURCES.find(function(x){return x.code===r.source_code});
+  var src=tocSourceLabel(r.source_code);
   var rowsHtml=TOC_SCORE_FIELDS.map(function(f){
     var val=r[f.key]||'';
     return '<tr><td>'+tocEsc(f.label)+'</td><td>'+(tocEsc(val)||'<span style="color:var(--text3)">未填写</span>')+'</td><td class="toc-rule-pt">'+(val?tocScoreOf(f.key,val):'—')+'</td></tr>';
@@ -512,7 +596,7 @@ function tocOpenDetail(id){
   var body=document.getElementById('toc-detail-body');if(!body)return;
   body.innerHTML=
     '<div class="toc-detail-hero"><div><div class="toc-detail-name">'+tocEsc(r.name||'未命名')+'</div>'+
-      '<div class="toc-detail-sub">'+[r.phone?('📞 '+tocEsc(r.phone)):'',r.wechat?('💬 '+tocEsc(r.wechat)):'',r.city?('📍 '+tocEsc(r.city)):''].filter(Boolean).join('　')+'</div></div>'+
+      '<div class="toc-detail-sub">'+[r.phone?('📞 '+tocEsc(r.phone)):'',r.wechat?('💬 '+tocEsc(r.wechat)):'',r.email?('✉ '+tocEsc(r.email)):'',r.age!=null&&r.age!==''?(tocEsc(r.age)+'岁'):'',r.city?('📍 '+tocEsc(r.city)):''].filter(Boolean).join('　')+'</div></div>'+
       '<div class="toc-detail-score">'+tocGradeBadge(c.grade)+'<div><b>'+c.total+'</b> / '+TOC_MAX_SCORE+' 分</div></div></div>'+
     '<div class="toc-form-sec"><div class="toc-sec-title">⭐ 评分明细</div>'+
       '<table class="toc-rule-table"><thead><tr><th>项目</th><th>选项</th><th>得分</th></tr></thead><tbody>'+rowsHtml+
@@ -520,10 +604,17 @@ function tocOpenDetail(id){
       '</tbody></table></div>'+
     '<div class="toc-form-sec"><div class="toc-sec-title">👤 基础与画像</div>'+
       '<div class="toc-kv-grid">'+
-        '<div><span>名单来源</span><b>'+tocEsc(src?src.label:(r.source_code||'未填写'))+'</b></div>'+
+        '<div><span>名单来源</span><b>'+tocEsc(src||'未填写')+'</b></div>'+
         '<div><span>性别</span><b>'+tocEsc(r.gender||'未填写')+'</b></div>'+
+        '<div><span>身份证号码</span><b>'+tocEsc(r.id_card||'未填写')+'</b></div>'+
+        '<div><span>年龄（身份证提取）</span><b>'+(r.age!=null&&r.age!==''?tocEsc(r.age)+' 岁':'未填写')+'</b></div>'+
+        '<div><span>结婚纪念日</span><b>'+tocEsc(r.anniversary||'未填写')+'</b></div>'+
+        '<div><span>邮箱</span><b>'+tocEsc(r.email||'未填写')+'</b></div>'+
         '<div><span>行业</span><b>'+tocEsc(r.industry||'未填写')+'</b></div>'+
         '<div><span>职业背景</span><b>'+tocEsc(r.career_background||'未填写')+'</b></div>'+
+        '<div><span>职业</span><b>'+tocEsc(r.occupation||'未填写')+'</b></div>'+
+        '<div><span>学历</span><b>'+tocEsc(r.education||'未填写')+'</b></div>'+
+        '<div><span>毕业学校</span><b>'+tocEsc(r.school||'未填写')+'</b></div>'+
         '<div><span>推荐客户的能力</span><b>'+tocEsc(r.referral_ability||'未填写')+'</b></div>'+
         '<div><span>地址</span><b>'+tocEsc(r.address||'未填写')+'</b></div>'+
       '</div></div>'+

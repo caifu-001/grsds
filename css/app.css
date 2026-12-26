@@ -3040,3 +3040,6 @@ body.dk .toc-grade-d{background:rgba(239,68,68,.2);color:#FCA5A5}
 .toc-kv-grid span{font-size:11px;color:var(--text3)}
 .toc-kv-grid b{font-size:13px;color:var(--text);font-weight:600}
 .toc-detail-notes{font-size:13px;color:var(--text2);line-height:1.7;white-space:pre-wrap;background:var(--bg);padding:10px 12px;border-radius:var(--radius-sm)}
+.toc-card-id{font-size:11px;color:var(--text3);margin-top:6px;letter-spacing:.3px}
+.toc-field-hint{font-size:11px;color:var(--text3);min-height:15px;line-height:1.4}
+.toc-field input[readonly]{opacity:.85;cursor:default}

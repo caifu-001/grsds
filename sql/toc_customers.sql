@@ -17,9 +17,16 @@ CREATE TABLE IF NOT EXISTS public.toc_customers (
   name TEXT NOT NULL,
   phone TEXT DEFAULT '',
   wechat TEXT DEFAULT '',
+  email TEXT DEFAULT '',
   gender TEXT DEFAULT '',
   city TEXT DEFAULT '',
   address TEXT DEFAULT '',
+  id_card TEXT DEFAULT '',
+  age INTEGER,
+  anniversary DATE,
+  occupation TEXT DEFAULT '',
+  education TEXT DEFAULT '',
+  school TEXT DEFAULT '',
   notes TEXT DEFAULT '',
 
   -- 名单来源（来源代号 A~J）
