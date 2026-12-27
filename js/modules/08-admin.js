@@ -18,6 +18,8 @@ sb.auth.getSession().then(async function(res){
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('main-screen').classList.remove('hidden');
     switchTab('analytics');
+    // 刷新页面 / 自动恢复登录时也恢复上次选的模式（项目 / ToC），不要每次都回项目模式
+    if(typeof applyCrmMode==='function')applyCrmMode(true);
     if(isSuperAdmin||currentUserRole==='admin')document.getElementById('tab-admin').classList.remove('hidden');
   if(isSuperAdmin){document.getElementById('admin-tab-companies-manage').classList.remove('hidden');document.getElementById('admin-tab-companies').classList.remove('hidden');}
     await loadCustomTypes();

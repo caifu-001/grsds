@@ -442,10 +442,12 @@ function setCrmMode(mode){
   try{localStorage.setItem(TOC_MODE_KEY,mode)}catch(e){}
   applyCrmMode();
 }
-function applyCrmMode(){
+// restoring=true 表示「页面刚打开 / 会话恢复」，不要覆盖项目模式本来的落地页
+function applyCrmMode(restoring){
+  var stored=null;
+  try{stored=localStorage.getItem(TOC_MODE_KEY)}catch(e){}
+  if(stored==='toc'||stored==='project')currentCrmMode=stored;
   var isToc=currentCrmMode==='toc';
-  try{currentCrmMode=localStorage.getItem(TOC_MODE_KEY)==='toc'?'toc':'project'}catch(e){currentCrmMode='project'}
-  isToc=currentCrmMode==='toc';
   var tabs=document.getElementById('topbar-tabs');
   var tocScreen=document.getElementById('toc-screen');
   var title=document.getElementById('topbar-title');
@@ -469,7 +471,7 @@ function applyCrmMode(){
     tocLoad();
   }else{
     tocCloseForm();tocCloseDetail();
-    if(typeof switchTab==='function')switchTab('clients');
+    if(!restoring&&typeof switchTab==='function')switchTab('clients');
   }
 }
 function tocSwitchTab(tab){
