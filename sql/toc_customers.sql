@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS public.toc_customers (
   district TEXT DEFAULT '',              -- 区县 / 市辖区 / 旗
   address TEXT DEFAULT '',
   id_card TEXT DEFAULT '',
+  id_type TEXT DEFAULT '内地身份证',      -- 证件类型：内地身份证 / 港澳台证件 / 护照 等
   age INTEGER,
   birthday DATE,                         -- 生日（可由身份证自动提取，也可手动输入）
   anniversary DATE,

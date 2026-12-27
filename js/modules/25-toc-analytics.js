@@ -12,6 +12,30 @@ var TOC_AN_AGE_BUCKETS = ['25岁以下','25-34岁','35-44岁','45-54岁','55-64�
 
 function tocAnEsc(s){return typeof tocEsc==='function'?tocEsc(s):String(s==null?'':s)}
 function tocAnPad2(n){return n<10?'0'+n:''+n}
+// 带币种符号的金额缩写：CNY→¥ / USD→US$ / HKD→HK$ / 其他用币种代码
+function tocAnMoneyWith(n,cur){
+  n=Number(n)||0;
+  var sym={CNY:'¥',USD:'US$',HKD:'HK$'}[cur]||(cur?(String(cur).split(' ')[0]+' '):'');
+  var txt;
+  if(n>=100000000)txt=(n/100000000).toFixed(2).replace(/\.?0+$/,'')+'亿';
+  else if(n>=10000){var w=n/10000;txt=(Math.abs(w-Math.round(w))<0.005?Math.round(w):w.toFixed(1))+'万'}
+  else txt=String(Math.round(n));
+  return sym+txt;
+}
+// 按币种分桶汇总：{币种:{sum,rec}} → 「¥3.2万 + US$1.5万」；未填币种按「未标币种」处理
+function tocAnCurSummary(map){
+  var keys=Object.keys(map||{}).filter(function(k){return map[k]&&map[k].rec>0});
+  if(!keys.length)return '—';
+  keys.sort(function(a,b){return map[b].sum-map[a].sum});
+  var shown=keys.slice(0,3).map(function(k){return tocAnMoneyWith(map[k].sum,k==='未标币种'?'':k)});
+  return shown.join(' + ')+(keys.length>3?' 等':'');
+}
+// 按币种求平均值再汇总（件均保费）
+function tocAnCurAvgSummary(map){
+  var avg={};
+  Object.keys(map||{}).forEach(function(k){if(map[k]&&map[k].rec)avg[k]={sum:map[k].sum/map[k].rec,rec:1}});
+  return tocAnCurSummary(avg);
+}
 function tocAnMoney(n){
   n=Number(n)||0;
   if(n>=100000000)return (n/100000000).toFixed(2).replace(/\.?0+$/,'')+'亿';
@@ -26,15 +50,26 @@ function tocAnParseAmount(s){
   if(m[2])n*=10000;
   return n;
 }
-function tocAnClassifyPolicy(name){
-  var s=String(name||'');
+function tocAnClassifyPolicy(name,category){
+  // 有产品分类时优先结合分类判断（如港险的「储蓄分红险」「万能寿险」「增额终身寿」应归入理财/储蓄险）
+  var s=String(category||'')+' '+String(name||'');
   if(/意外/.test(s))return '意外险';
   if(/医疗|住院|百万医|医保|津贴/.test(s))return '医疗险';
   if(/重疾|重大疾病|大病|防癌/.test(s))return '重疾险';
-  if(/寿险|定期寿|终身寿|定寿|两全/.test(s))return '寿险';
   if(/年金|教育金|养老金|养老/.test(s))return '年金/教育金';
   if(/分红|万能|投连|理财|增额|储蓄/.test(s))return '理财/储蓄险';
+  if(/寿险|定期寿|终身寿|定寿|两全/.test(s))return '寿险';
   return '其他';
+}
+// 保单所属业务线：优先取保单上的 line（成交关联写入），其次按关联产品归属，都没有则视为未关联业务线
+function tocAnPolicyLine(p,prod){
+  if(p&&(p.line==='domestic'||p.line==='hk'))return p.line;
+  if(prod&&(prod.line==='domestic'||prod.line==='hk'))return prod.line;
+  return 'none';
+}
+function tocAnNewLine(key,icon,name){
+  return {key:key,icon:icon,name:name,customers:0,policyCount:0,
+    premiumByCur:{},coverageByCur:{},polTypes:{},_cust:{},premiumRec:0,coverageRec:0};
 }
 function tocAnAgeOf(r){
   if(r&&r.age!=null&&r.age!==''&&isFinite(Number(r.age)))return Number(r.age);
@@ -102,13 +137,22 @@ function tocAnalyticsCompute(){
     region:{},source:{},industry:{},career:{},education:{},
     optionDist:{}, // 各评分选项分布（按选项顺序）
     polCustomers:0,polTotal:0,noPolicyCustomers:0,polTypes:{},
+    lines:{
+      domestic:tocAnNewLine('domestic','🇨🇳','国内险'),
+      hk:tocAnNewLine('hk','🇭🇰','港险'),
+      none:tocAnNewLine('none','❔','未关联业务线')
+    },
+    lineCustomerMix:{domesticOnly:0,hkOnly:0,both:0,none:0},
     premiumSum:0,premiumRec:0,coverageSum:0,coverageRec:0,
+    premiumByCur:{},coverageByCur:{},
     dims:[],
     bdays:[],annivs:[],
     rows:rows
   };
   TOC_AN_AGE_BUCKETS.forEach(function(k){a.ageBuckets[k]=0});
   TOC_AN_POLICY_TYPES.forEach(function(k){a.polTypes[k]=0});
+  // 按币种分桶累加：{币种:{sum,rec}}
+  function addCur(map,amt,cur){var k=cur||'未标币种';if(!map[k])map[k]={sum:0,rec:0};map[k].sum+=amt;map[k].rec++}
   TOC_SCORE_FIELDS.forEach(function(f){
     a.optionDist[f.key]={};
     f.options.forEach(function(o){a.optionDist[f.key][o[0]]=0});
@@ -168,22 +212,35 @@ function tocAnalyticsCompute(){
         dimAgg[f.key].sum+=sc;dimAgg[f.key].cnt++;
       }
     });
-    // 保障状况
+    // 保障状况（含业务线拆分：国内险 / 港险 / 未关联业务线）
     var pol=tocAsArray(r.policies);
+    var custLines={};
     if(pol.length)a.polCustomers++;else a.noPolicyCustomers++;
     pol.forEach(function(p){
       if(!p||typeof p!=='object')return;
       a.polTotal++;
-      var cls=tocAnClassifyPolicy(p.ins_name||'');
+      var prod=null;
+      if(p.product_id&&typeof insWsProductById==='function'){try{prod=insWsProductById(p.product_id)}catch(e){}}
+      var lineKey=tocAnPolicyLine(p,prod);
+      var L=a.lines[lineKey];
+      L.policyCount++;L._cust[r.id||('__row'+a.polTotal)]=1;
+      custLines[lineKey]=1;
+      var cls=tocAnClassifyPolicy(p.ins_name||'',prod&&prod.category);
       a.polTypes[cls]=(a.polTypes[cls]||0)+1;
+      L.polTypes[cls]=(L.polTypes[cls]||0)+1;
+      var cur=String(p.currency||(prod&&prod.currency)||'').trim().split(' ')[0];
       var pr=tocAnParseAmount(p.premium);
-      if(pr!=null){a.premiumSum+=pr;a.premiumRec++}
+      if(pr!=null){a.premiumSum+=pr;a.premiumRec++;L.premiumRec++;addCur(a.premiumByCur,pr,cur);addCur(L.premiumByCur,pr,cur)}
       var cv=tocAnParseAmount(p.coverage);
-      if(cv!=null){a.coverageSum+=cv;a.coverageRec++}
+      if(cv!=null){a.coverageSum+=cv;a.coverageRec++;L.coverageRec++;addCur(a.coverageByCur,cv,cur);addCur(L.coverageByCur,cv,cur)}
     });
+    if(custLines.domestic&&custLines.hk)a.lineCustomerMix.both++;
+    else if(custLines.domestic)a.lineCustomerMix.domesticOnly++;
+    else if(custLines.hk)a.lineCustomerMix.hkOnly++;
+    else a.lineCustomerMix.none++;
     // 未来 30 天生日 / 结婚纪念日
     var bd=String(r.birthday||'');
-    if(!bd&&r.id_card&&typeof tocBirthdayFromIdCard==='function'){var b=tocBirthdayFromIdCard(r.id_card);if(b)bd=b}
+    if(!bd&&r.id_card&&typeof tocBirthdayFromIdCard==='function'){var b=tocBirthdayFromIdCard(r.id_card,r.id_type);if(b)bd=b}
     if(/^\d{4}-\d{2}-\d{2}$/.test(bd)){
       var bm=+bd.slice(5,7),bday=+bd.slice(8,10);
       var bDate=new Date(now.getFullYear(),bm-1,bday);
@@ -203,6 +260,11 @@ function tocAnalyticsCompute(){
 
   if(a.scored)a.avgScore=Math.round(a.scoreSum/a.scored*10)/10;
   if(a.ageCount)a.avgAge=Math.round(a.ageSum/a.ageCount*10)/10;
+  ['domestic','hk','none'].forEach(function(k){
+    var L=a.lines[k];
+    L.customers=Object.keys(L._cust).length;
+    delete L._cust;
+  });
   a.dims=TOC_SCORE_FIELDS.map(function(f){
     var d=dimAgg[f.key];
     return {key:f.key,label:f.label,max:d.max,avg:d.cnt?Math.round(d.sum/d.cnt*10)/10:0,cnt:d.cnt,ratio:d.cnt?Math.round(d.sum/d.cnt/d.max*100):0};
@@ -268,7 +330,31 @@ function tocAnalyticsInsights(a){
   }
   var topPol=tocAnTopList(a.polTypes,1).filter(function(x){return x.value>0})[0];
   if(topPol){
-    add('📋','info','已配置保单中「'+topPol.label+'」最多（'+topPol.value+' 张）；重疾、医疗、意外是家庭基础保障组合，可对照检查每位客户的保障是否完整。'+(a.premiumRec?'可识别年缴保费合计 '+tocAnMoney(a.premiumSum)+'，可识别总保额 '+tocAnMoney(a.coverageSum)+'。':''));
+    add('📋','info','已配置保单中「'+topPol.label+'」最多（'+topPol.value+' 张）；重疾、医疗、意外是家庭基础保障组合，可对照检查每位客户的保障是否完整。'+(a.premiumRec?'可识别年缴保费合计 '+tocAnCurSummary(a.premiumByCur)+'，可识别总保额 '+tocAnCurSummary(a.coverageByCur)+'。':''));
+  }
+  // 业务线结构（国内险 / 港险）
+  var Ld=a.lines.domestic,Lh=a.lines.hk,Ln=a.lines.none,mix=a.lineCustomerMix;
+  if(Ld.policyCount>0||Lh.policyCount>0){
+    var lp=[];
+    if(Ld.policyCount)lp.push('🇨🇳 国内险 '+Ld.policyCount+' 张 / '+Ld.customers+' 位客户'+(Ld.premiumRec?'（可识别年缴保费 '+tocAnCurSummary(Ld.premiumByCur)+'）':''));
+    if(Lh.policyCount)lp.push('🇭🇰 港险 '+Lh.policyCount+' 张 / '+Lh.customers+' 位客户'+(Lh.premiumRec?'（可识别年缴保费 '+tocAnCurSummary(Lh.premiumByCur)+'）':''));
+    var ltxt='业务线分布：'+lp.join('；')+'。';
+    if(mix.both)ltxt+='两线同时持有的客户 '+mix.both+' 位，可围绕「境内基础保障 + 境外储蓄/多元配置」做交叉经营；';
+    if(mix.domesticOnly)ltxt+='仅持有国内险 '+mix.domesticOnly+' 位'+(mix.hkOnly||mix.both?'（可挖掘港险需求）':'')+'；';
+    if(mix.hkOnly)ltxt+='仅持有港险 '+mix.hkOnly+' 位'+(mix.domesticOnly||mix.both?'（可补齐境内基础保障）':'')+'；';
+    if(Ln.policyCount)ltxt+='另有 '+Ln.policyCount+' 张保单未关联业务线（手工填写），可在客户档案保单里选择「关联产品」归入对应工作区。';
+    add('🏦','info',ltxt);
+    // 分业务线的险种结构差异
+    function lineTop(L){return tocAnTopList(L.polTypes,1).filter(function(x){return x.value>0})[0]}
+    var td=lineTop(Ld),th=lineTop(Lh);
+    if(td&&th){
+      add('🧩','info','分业务线看险种结构：国内险以「'+td.label+'」为主（'+td.value+' 张），港险以「'+th.label+'」为主（'+th.value+' 张）；两类客户需求侧重不同，建议分别准备保障型与储蓄型的产品对比资料。');
+    }
+    if(!Lh.policyCount&&Ld.policyCount>0){
+      add('🇭🇰','warn','目前还没有港险保单记录：如有客户购买港险，请在「🇭🇰 港险」工作区的「成交关联」直接录入客户与产品，数据分析会自动拆分出港险维度。');
+    }else if(!Ld.policyCount&&Lh.policyCount>0){
+      add('🇨🇳','warn','目前还没有国内险保单记录：如有客户购买国内险，请在「🇨🇳 国内险」工作区的「成交关联」直接录入，数据分析会自动拆分出国内险维度。');
+    }
   }
   // 近期生日 / 纪念日
   if(a.bdays.length){
@@ -334,13 +420,14 @@ function tocAnalyticsRender(){
   }
   var abPct=Math.round(a.abCount/a.n*100);
   var polPct=Math.round(a.polCustomers/a.n*100);
+  var Ld=a.lines.domestic,Lh=a.lines.hk,Ln=a.lines.none,mix=a.lineCustomerMix;
   var kpis='<div class="toc-an-kpis">'+
     '<div class="toc-an-kpi"><span>👥 客户总数</span><b>'+a.n+'</b><small>已评分 '+a.scored+' · 待评分 '+a.unscored+'</small></div>'+
     '<div class="toc-an-kpi"><span>⭐ A/B 级核心客户</span><b>'+a.abCount+' <em>'+abPct+'%</em></b><small>A级 '+a.grades['A级']+' · B级 '+a.grades['B级']+'</small></div>'+
     '<div class="toc-an-kpi"><span>🏆 平均评分</span><b>'+a.avgScore+' <em>/ '+TOC_MAX_SCORE+'</em></b><small>已评分 '+a.scored+' 位</small></div>'+
     '<div class="toc-an-kpi"><span>🎂 平均年龄</span><b>'+(a.avgAge!=null?a.avgAge+' <em>岁</em>':'—')+'</b><small>已填年龄 '+a.ageCount+' 位</small></div>'+
-    '<div class="toc-an-kpi"><span>🛡 保单总数</span><b>'+a.polTotal+' <em>张</em></b><small>有保单客户 '+a.polCustomers+' 位（'+polPct+'%）</small></div>'+
-    '<div class="toc-an-kpi"><span>💰 可识别年缴保费</span><b>'+tocAnMoney(a.premiumSum)+'</b><small>可识别总保额 '+tocAnMoney(a.coverageSum)+'</small></div>'+
+    '<div class="toc-an-kpi"><span>🛡 保单总数</span><b>'+a.polTotal+' <em>张</em></b><small>🇨🇳 国内险 '+Ld.policyCount+' 张 · 🇭🇰 港险 '+Lh.policyCount+' 张 · 有保单 '+a.polCustomers+' 位</small></div>'+
+    '<div class="toc-an-kpi"><span>💰 可识别年缴保费</span><b>'+tocAnEsc(tocAnCurSummary(a.premiumByCur))+'</b><small>国内险 '+tocAnEsc(tocAnCurSummary(Ld.premiumByCur))+' · 港险 '+tocAnEsc(tocAnCurSummary(Lh.premiumByCur))+'</small></div>'+
   '</div>';
 
   // 自动洞察
@@ -424,16 +511,53 @@ function tocAnalyticsRender(){
   // 保障配置
   var polTypeItems=TOC_AN_POLICY_TYPES.map(function(k){return {label:k,value:a.polTypes[k]||0}});
   var polCard=tocAnCard('保障配置分析','保单 '+a.polTotal+' 张 · 有保单客户 '+a.polCustomers+' 位 · 保单空白客户 '+a.noPolicyCustomers+' 位',
-    '<div class="toc-an-subgroup-title">险种分布（按保险名称识别）</div>'+tocAnBarList(polTypeItems)+
+    '<div class="toc-an-subgroup-title">险种分布（按保险名称 / 产品分类识别）</div>'+tocAnBarList(polTypeItems)+
     '<div class="toc-an-pol-kpis">'+
       '<span>🛡 保障覆盖率 <b>'+polPct+'%</b></span>'+
-      '<span>💰 可识别年缴保费 <b>'+tocAnMoney(a.premiumSum)+'</b>（'+a.premiumRec+' 张可识别）</span>'+
-      '<span>📈 可识别总保额 <b>'+tocAnMoney(a.coverageSum)+'</b>（'+a.coverageRec+' 张可识别）</span>'+
+      '<span>💰 可识别年缴保费 <b>'+tocAnEsc(tocAnCurSummary(a.premiumByCur))+'</b>（'+a.premiumRec+' 张可识别）</span>'+
+      '<span>📈 可识别总保额 <b>'+tocAnEsc(tocAnCurSummary(a.coverageByCur))+'</b>（'+a.coverageRec+' 张可识别）</span>'+
     '</div>'+
-    '<div class="toc-an-foot">险种按保单「保险名称」关键词自动归类；保费 / 保额按文本中的数字与「万」字解析，仅作参考。</div>');
+    '<div class="toc-an-foot">险种按关联产品的分类 / 保单「保险名称」关键词自动归类；保费 / 保额按文本中的数字与「万」字解析，按币种分别汇总，仅作参考。</div>');
+
+  // 业务线分析（国内险 vs 港险）
+  function lineBlock(L){
+    if(!L.policyCount){
+      return '<div class="toc-an-line is-empty"><div class="toc-an-line-head"><span class="toc-an-line-icon">'+L.icon+'</span><div><b>'+tocAnEsc(L.name)+'</b><small>暂无成交保单记录</small></div></div>'+
+        '<div class="toc-an-line-empty">还没有'+tocAnEsc(L.name)+'保单：可在「'+L.icon+' '+tocAnEsc(L.name)+'」工作区的「成交关联」直接录入，或在客户档案「保障状况」的「关联产品」里选择该业务线产品。</div></div>';
+    }
+    var types=tocAnTopList(L.polTypes).filter(function(x){return x.value>0});
+    var perCustPol=L.customers?(Math.round(L.policyCount/L.customers*10)/10)+' 张':'—';
+    var curNote=Object.keys(L.premiumByCur).sort(function(x,y){return L.premiumByCur[y].sum-L.premiumByCur[x].sum}).map(function(k){
+      return (k==='未标币种'?'未标币种':k)+' '+L.premiumByCur[k].rec+' 张';
+    }).join(' · ');
+    return '<div class="toc-an-line">'+
+      '<div class="toc-an-line-head"><span class="toc-an-line-icon">'+L.icon+'</span><div><b>'+tocAnEsc(L.name)+'</b><small>'+L.policyCount+' 张保单 · '+L.customers+' 位客户</small></div></div>'+
+      '<div class="toc-an-line-nums">'+
+        '<div><span>可识别年缴保费</span><b title="按原币种分别汇总，未折算汇率">'+tocAnEsc(tocAnCurSummary(L.premiumByCur))+'</b></div>'+
+        '<div><span>可识别总保额</span><b title="按原币种分别汇总，未折算汇率">'+tocAnEsc(tocAnCurSummary(L.coverageByCur))+'</b></div>'+
+        '<div><span>件均保费</span><b>'+tocAnEsc(L.premiumRec?tocAnCurAvgSummary(L.premiumByCur):'—')+'</b></div>'+
+        '<div><span>户均保单</span><b>'+perCustPol+'</b></div>'+
+      '</div>'+
+      '<div class="toc-an-subgroup-title">险种结构</div>'+
+      (types.length?tocAnBarList(types.map(function(x){return {label:x.label,value:x.value}})):'<div class="toc-an-none">暂无已识别险种</div>')+
+      '<div class="toc-an-line-note">'+(curNote?'保单币种：'+tocAnEsc(curNote)+'（各币种分别汇总，未折算汇率）':'保单未填写币种，金额按同一数值汇总。')+'</div>'+
+    '</div>';
+  }
+  var lineCard=tocAnCard('业务线分析（国内险 vs 港险）','按客户保单 / 关联产品所属业务线拆分',
+    '<div class="toc-an-lines">'+lineBlock(Ld)+lineBlock(Lh)+'</div>'+
+    '<div class="toc-an-line-cross">'+
+      '<span>🇨🇳 仅持有国内险 <b>'+mix.domesticOnly+'</b> 位</span>'+
+      '<span>🇭🇰 仅持有港险 <b>'+mix.hkOnly+'</b> 位</span>'+
+      '<span>🔁 两线都有 <b>'+mix.both+'</b> 位</span>'+
+      '<span>⬜ 暂无保单 <b>'+mix.none+'</b> 位</span>'+
+    '</div>'+
+    (Ln.policyCount?'<div class="toc-an-line-note">另有 '+Ln.policyCount+' 张保单（'+Ln.customers+' 位客户）未关联业务线，可能是手工填写的保单；在客户档案保单的「关联产品」里选择产品即可自动归入国内险 / 港险。</div>':'')+
+    '<div class="toc-an-line-note">业务线按保单归属（成交关联写入的业务线 / 关联产品所在工作区）统计，国内险与港险独立计算；不同币种金额分别展示，不做汇率折算。</div>',
+    'toc-an-span2');
 
   el.innerHTML='<div class="toc-analytics-wrap">'+head+kpis+insightHtml+
     '<div class="toc-an-grid">'+
+      lineCard+
       gradeCard+scoreCard+ageCard+genderCard+
       srcCard+
       polCard+

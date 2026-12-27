@@ -1,6 +1,6 @@
 -- ============================================================
 -- ToC 客户表增量字段（已执行过 sql/toc_customers.sql 的库只需执行本文件）
--- 新增：身份证/年龄/职业/学历/毕业学校/邮箱/结婚纪念日
+-- 新增：证件类型/证件号码（内地身份证、港澳台证件、护照）/年龄/职业/学历/毕业学校/邮箱/结婚纪念日
 --       + 国家/省/市/区县（行政区划四级联动）
 -- 在 Supabase SQL Editor 执行一次即可，幂等可重复执行。
 -- ============================================================
@@ -8,6 +8,7 @@
 ALTER TABLE public.toc_customers
   ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '',
   ADD COLUMN IF NOT EXISTS id_card TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS id_type TEXT DEFAULT '内地身份证',
   ADD COLUMN IF NOT EXISTS age INTEGER,
   ADD COLUMN IF NOT EXISTS birthday DATE,
   ADD COLUMN IF NOT EXISTS anniversary DATE,

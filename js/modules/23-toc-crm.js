@@ -16,6 +16,7 @@ var tocLocalMode = false;
 var tocLoaded = false;
 var tocSearchTimer = null;
 var tocNewColsReady = null; // null=未检测，true/false=线上表是否已含新增字段
+var tocIdTypeReady = null;  // 线上表是否已含 id_type（证件类型）列
 var TOC_NEW_COLS = ['id_card','age','birthday','anniversary','occupation','education','school','email','country','province','district','family_members','policies'];
 var tocFamilyDraft = [];  // 表单中的家庭成员明细（编辑中）
 var tocPolicyDraft = [];  // 表单中的保单明细（编辑中）
@@ -115,7 +116,7 @@ function tocCleanDraft(list){
   });
 }
 var TOC_COUNTRIES = [
-  '中国','日本','韩国','新加坡','马来西亚','泰国','越南','印度尼西亚','菲律宾','印度',
+  '中国','中国香港','中国澳门','中国台湾','日本','韩国','新加坡','马来西亚','泰国','越南','印度尼西亚','菲律宾','印度',
   '阿联酋','沙特阿拉伯','土耳其','美国','加拿大','墨西哥','巴西','英国','法国','德国',
   '意大利','西班牙','荷兰','瑞士','俄罗斯','澳大利亚','新西兰','南非','其他'
 ];
@@ -126,11 +127,45 @@ function tocSourceLabel(val){
   var hit=TOC_SOURCES.find(function(x){return x.code===val||x.label===val});
   return hit?hit.label:String(val);
 }
-// 从身份证号提取出生日期 YYYY-MM-DD（支持 18 位与 15 位）
-function tocBirthdayFromIdCard(id){
+// 证件类型：内地身份证之外，支持港澳台居民证件与护照等（港澳台及外籍客户常用户照 / 通行证 / 当地身份证）
+// extract=true 表示号码内含出生日期，可自动提取生日与年龄
+var TOC_ID_TYPES = [
+  {code:'内地身份证', short:'身份证', label:'内地居民身份证', ph:'18 位内地身份证号码', max:18, extract:true,
+    re:/^(?:\d{17}[\dXx]|\d{15})$/, err:'内地身份证号码格式不正确（应为 18 位或 15 位）'},
+  {code:'港澳台居民居住证', short:'居住证', label:'港澳台居民居住证', ph:'18 位港澳台居民居住证号码', max:18, extract:true,
+    re:/^\d{17}[\dXx]$/, err:'港澳台居民居住证号码格式不正确（应为 18 位）'},
+  {code:'港澳居民来往内地通行证', short:'回乡证', label:'港澳居民来往内地通行证（回乡证）', ph:'如 H12345678 / M12345678', max:12, extract:false,
+    re:/^[HMhm]\d{8,10}$/, err:'回乡证号码格式不正确（H 或 M 开头 + 8-10 位数字）'},
+  {code:'台湾居民来往大陆通行证', short:'台胞证', label:'台湾居民来往大陆通行证（台胞证）', ph:'8 位台胞证号码', max:18, extract:false,
+    re:/^(?:\d{8}|\d{17}[\dXx])$/, err:'台胞证号码格式不正确（8 位数字）'},
+  {code:'香港身份证', short:'香港身份证', label:'香港居民身份证', ph:'如 A123456(7)', max:12, extract:false,
+    re:/^[A-Za-z]{1,2}\d{6}\(?[0-9Aa]\)?$/, err:'香港身份证格式不正确（如 A123456(7)）'},
+  {code:'澳门身份证', short:'澳门身份证', label:'澳门居民身份证', ph:'如 1234567(8)', max:12, extract:false,
+    re:/^\d{7}\(?[0-9]\)?$/, err:'澳门身份证格式不正确（如 1234567(8)）'},
+  {code:'台湾身份证', short:'台湾身份证', label:'台湾居民身份证', ph:'如 A123456789', max:10, extract:false,
+    re:/^[A-Za-z]\d{9}$/, err:'台湾身份证格式不正确（1 位字母 + 9 位数字）'},
+  {code:'护照', short:'护照', label:'护照', ph:'护照号码，如 E12345678', max:20, extract:false,
+    re:/^[A-Za-z0-9]{5,20}$/, err:'护照号码格式不正确（5-20 位字母或数字）'},
+  {code:'其他证件', short:'其他证件', label:'其他证件', ph:'证件号码', max:30, extract:false,
+    re:/^.{2,30}$/, err:'证件号码至少 2 位'}
+];
+function tocIdTypeOf(type){
+  return TOC_ID_TYPES.find(function(t){return t.code===type})||TOC_ID_TYPES[0];
+}
+function tocIdValid(id, idType){
+  var s=String(id||'').trim(), def=tocIdTypeOf(idType);
+  if(!s)return false;
+  if(!def.re.test(s))return false;
+  if(def.extract)return tocAgeFromIdCard(s, idType)!=null;
+  return true;
+}
+// 从证件号提取出生日期 YYYY-MM-DD（仅内含出生日期的证件：内地身份证 18/15 位、港澳台居民居住证 18 位）
+function tocBirthdayFromIdCard(id, idType){
+  var def=tocIdTypeOf(idType);
+  if(!def.extract)return '';
   var s=String(id||'').trim().toUpperCase(),y,m,d;
   if(/^\d{17}[\dX]$/.test(s)){y=s.slice(6,10);m=s.slice(10,12);d=s.slice(12,14)}
-  else if(/^\d{15}$/.test(s)){y=String(1900+(+s.slice(6,8)));m=s.slice(8,10);d=s.slice(10,12)}
+  else if(def.code==='内地身份证'&&/^\d{15}$/.test(s)){y=String(1900+(+s.slice(6,8)));m=s.slice(8,10);d=s.slice(10,12)}
   else return '';
   var mm=+m,dd=+d;
   if(+y<1900||mm<1||mm>12||dd<1||dd>31)return '';
@@ -148,26 +183,55 @@ function tocAgeFromBirthday(bd){
   if(now.getMonth()+1<mo||(now.getMonth()+1===mo&&now.getDate()<d))age--;
   return (age>=0&&age<130)?age:null;
 }
-// 从身份证号提取周岁年龄（支持 18 位与 15 位）
-function tocAgeFromIdCard(id){
-  var bd=tocBirthdayFromIdCard(id);
+// 从证件号提取周岁年龄（仅含出生日期的证件类型可提取）
+function tocAgeFromIdCard(id, idType){
+  var bd=tocBirthdayFromIdCard(id, idType);
   return bd?tocAgeFromBirthday(bd):null;
 }
 function tocMaskIdCard(id){
   var s=String(id||'').trim();
-  if(s.length>=18)return s.slice(0,6)+'********'+s.slice(-4);
-  if(s.length===15)return s.slice(0,6)+'*****'+s.slice(-4);
-  return s;
+  if(/^\d{17}[\dXx]$/.test(s))return s.slice(0,6)+'********'+s.slice(-4);
+  if(/^\d{15}$/.test(s))return s.slice(0,6)+'*****'+s.slice(-4);
+  if(s.length>=9)return s.slice(0,3)+'****'+s.slice(-3);
+  if(s.length>=5)return s.slice(0,2)+'***'+s.slice(-2);
+  return s?s.charAt(0)+'***':'';
+}
+// 客户卡片上的证件摘要：非内地身份证标注证件类型
+function tocIdCardSummary(r){
+  if(!r||!r.id_card)return '';
+  var def=tocIdTypeOf(r.id_type);
+  return (def.code==='内地身份证'?'':def.short+' ')+tocMaskIdCard(r.id_card);
+}
+// 切换证件类型：更新输入框提示与长度限制，并按该类型重新判断是否可提取生日/年龄
+function tocOnIdTypeChange(){
+  var sel=document.getElementById('toc-f-id_type');
+  var def=tocIdTypeOf(sel?sel.value:'');
+  var inp=document.getElementById('toc-f-id_card');
+  if(inp){inp.placeholder=def.ph;inp.maxLength=def.max}
+  tocOnIdCardInput();
 }
 function tocOnIdCardInput(){
-  var id=(document.getElementById('toc-f-id_card')||{}).value||'';
+  var typeSel=document.getElementById('toc-f-id_type');
+  var type=typeSel?typeSel.value:'内地身份证';
+  var def=tocIdTypeOf(type);
+  var id=((document.getElementById('toc-f-id_card')||{}).value||'').trim();
   var ageEl=document.getElementById('toc-f-age');
   var bdEl=document.getElementById('toc-f-birthday');
   var hint=document.getElementById('toc-f-age-hint');
-  var bd=tocBirthdayFromIdCard(id);
+  var bd=def.extract?tocBirthdayFromIdCard(id,type):'';
   var age=bd?tocAgeFromBirthday(bd):null;
   if(bd){if(ageEl)ageEl.value=age;if(bdEl)bdEl.value=bd}
-  if(hint)hint.textContent=bd?('已从身份证自动提取：生日 '+bd+'，'+age+' 岁'):(id.trim()?'身份证号码格式不正确，无法提取生日/年龄，可手动填写':'未填身份证时，可直接手动填写生日与年龄');
+  if(hint){
+    if(!id){
+      hint.textContent='未填证件号码时，可直接手动填写生日与年龄'+(def.extract?'（'+def.short+'可自动提取生日/年龄）':'（'+def.short+'不含出生日期，需手动填写）');
+    }else if(!def.extract){
+      hint.textContent='「'+def.short+'」不含出生日期，请手动填写生日或年龄（已填写的生日/年龄不会变动）';
+    }else if(bd){
+      hint.textContent='已从「'+def.short+'」自动提取：生日 '+bd+'，'+age+' 岁';
+    }else{
+      hint.textContent=def.err+'，无法提取生日/年龄，可手动填写';
+    }
+  }
   tocOnAgeInput();
 }
 function tocOnBirthdayChange(){
@@ -524,18 +588,26 @@ function tocHideDbWarn(){
 }
 async function tocDetectNewCols(force){
   if(tocNewColsReady!==null&&!force)return tocNewColsReady;
-  var r=await sb.from('toc_customers').select(TOC_NEW_COLS.join(',')).limit(1);
-  tocNewColsReady=!r.error;
-  if(!tocNewColsReady&&!tocLocalMode){
-    var el=document.getElementById('toc-db-warn');
-    if(el){
-      el.classList.remove('hidden');
-      el.innerHTML='<div><b>⚠️ ToC 新增字段尚未建列</b>：请在 Supabase SQL Editor 执行 <code>sql/toc_customers_add_fields.sql</code>，然后点右侧按钮重新检测。</div>'+
-        '<button type="button" class="btn btn-primary" onclick="tocDetectNewCols(true).then(function(){tocLoad(true)})">↻ 重新检测</button>';
-    }
-  }else if(tocNewColsReady&&!tocLocalMode){
-    var el2=document.getElementById('toc-db-warn');
-    if(el2&&/新增字段尚未建列/.test(el2.innerHTML))el2.classList.add('hidden');
+  // 先同时探测基础新增列 + id_type（证件类型）；id_type 单独缺失时只降级该字段，不阻塞其他字段保存
+  var r=await sb.from('toc_customers').select(TOC_NEW_COLS.join(',')+',id_type').limit(1);
+  if(!r.error){tocNewColsReady=true;tocIdTypeReady=true}
+  else{
+    var r2=await sb.from('toc_customers').select(TOC_NEW_COLS.join(',')).limit(1);
+    tocNewColsReady=!r2.error;
+    tocIdTypeReady=false;
+  }
+  var el=document.getElementById('toc-db-warn');
+  if(tocLocalMode||!el)return tocNewColsReady;
+  if(!tocNewColsReady){
+    el.classList.remove('hidden');
+    el.innerHTML='<div><b>⚠️ ToC 新增字段尚未建列</b>：请在 Supabase SQL Editor 执行 <code>sql/toc_customers_add_fields.sql</code>，然后点右侧按钮重新检测。</div>'+
+      '<button type="button" class="btn btn-primary" onclick="tocDetectNewCols(true).then(function(){tocLoad(true)})">↻ 重新检测</button>';
+  }else if(!tocIdTypeReady){
+    el.classList.remove('hidden');
+    el.innerHTML='<div><b>⚠️ 证件类型字段（id_type）尚未建列</b>：港澳台证件 / 护照等证件类型暂无法保存。请在 Supabase SQL Editor 重新执行 <code>sql/toc_customers_add_fields.sql</code>，然后点右侧按钮重新检测。</div>'+
+      '<button type="button" class="btn btn-primary" onclick="tocDetectNewCols(true)">↻ 重新检测</button>';
+  }else if(/新增字段尚未建列|证件类型字段/.test(el.innerHTML)){
+    el.classList.add('hidden');
   }
   return tocNewColsReady;
 }
@@ -602,6 +674,7 @@ function tocPayload(row){
     district:row.district||'',
     address:row.address||'',
     id_card:row.id_card||'',
+    id_type:row.id_type||'内地身份证',
     age:row.age===''||row.age==null?null:Number(row.age),
     birthday:row.birthday||null,
     anniversary:row.anniversary||null,
@@ -669,7 +742,7 @@ function tocFilteredRows(){
     if(car!=='all'&&r.career_background!==car)return false;
     if(pr!=='all'&&r.province!==pr)return false;
     if(kw){
-      var hay=[r.name,r.phone,r.wechat,r.email,r.country,r.province,r.city,r.district,r.address,r.id_card,r.age,r.age_group,tocAgeGroupScoreVal(r),r.birthday,r.anniversary,
+      var hay=[r.name,r.phone,r.wechat,r.email,r.country,r.province,r.city,r.district,r.address,r.id_card,r.id_type,r.age,r.age_group,tocAgeGroupScoreVal(r),r.birthday,r.anniversary,
         r.occupation,r.education,r.school,r.notes,r.industry,r.career_background,tocSourceLabel(r.source_code),
         tocAsArray(r.family_members).map(function(x){return [x.name,x.relation,x.occupation,x.contact].join(' ')}).join(' '),
         tocAsArray(r.policies).map(function(x){return [x.ins_name,x.applicant,x.insured,x.beneficiary].join(' ')}).join(' ')]
@@ -743,7 +816,7 @@ function tocCardHtml(r){
       (tocAsArray(r.family_members).length?'<span>👨‍👩‍👧 家庭成员 '+tocAsArray(r.family_members).length+' 人</span>':'')+
     '</div>'+
     (typeof insWsCustomerPoliciesHtml==='function'?insWsCustomerPoliciesHtml(r):'')+
-    (r.id_card?'<div class="toc-card-id">🪪 '+tocEsc(tocMaskIdCard(r.id_card))+'</div>':'')+
+    (r.id_card?'<div class="toc-card-id">🪪 '+tocEsc(tocIdCardSummary(r))+'</div>':'')+
     (tags.length?'<div class="toc-card-tags">'+tags.map(function(t){return '<span class="toc-tag">'+tocEsc(t)+'</span>'}).join('')+'</div>':'')+
     (r.notes?'<div class="toc-card-notes">'+tocEsc(r.notes)+'</div>':'')+
   '</div>';
@@ -825,7 +898,9 @@ function tocOpenForm(id){
     '<div class="toc-field"><label>详细地址</label><input id="toc-f-address" value="'+tocEsc(row.address||'')+'" placeholder="街道、门牌号等详细地址"></div>'+
     '</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🪪 身份与家庭</div><div class="toc-field-grid">'+
-    '<div class="toc-field"><label>身份证号码</label><input id="toc-f-id_card" value="'+tocEsc(row.id_card||'')+'" placeholder="18 位身份证号码" maxlength="18" oninput="tocOnIdCardInput()"></div>'+
+    '<div class="toc-field"><label for="toc-f-id_type">证件类型</label><select id="toc-f-id_type" onchange="tocOnIdTypeChange()">'+
+      TOC_ID_TYPES.map(function(t){return '<option value="'+tocEsc(t.code)+'"'+(t.code===tocIdTypeOf(row.id_type).code?' selected':'')+'>'+tocEsc(t.label)+'</option>'}).join('')+'</select></div>'+
+    '<div class="toc-field"><label for="toc-f-id_card">证件号码</label><input id="toc-f-id_card" value="'+tocEsc(row.id_card||'')+'" placeholder="'+tocEsc(tocIdTypeOf(row.id_type).ph)+'" maxlength="'+tocIdTypeOf(row.id_type).max+'" oninput="tocOnIdCardInput()"></div>'+
     '<div class="toc-field"><label>生日（可手动输入）</label><input id="toc-f-birthday" type="date" value="'+tocEsc(row.birthday||'')+'" onchange="tocOnBirthdayChange()"></div>'+
     '<div class="toc-field"><label>年龄（周岁，可手动输入）</label><input id="toc-f-age" type="number" min="0" max="129" value="'+tocEsc(row.age!=null?row.age:'')+'" placeholder="填生日/身份证自动算，也可手填" oninput="tocOnAgeInput()"><small id="toc-f-age-hint" class="toc-field-hint"></small></div>'+
     '<div class="toc-field"><label>结婚纪念日（可选）</label><input id="toc-f-anniversary" type="date" value="'+tocEsc(row.anniversary||'')+'"></div>'+
@@ -872,7 +947,7 @@ function tocOpenForm(id){
   body.innerHTML=html;
   tocRenderDraft('family');
   tocRenderDraft('policy');
-  tocOnIdCardInput();
+  tocOnIdTypeChange();
   tocRecalcPreview();
   document.getElementById('toc-form-modal').classList.remove('hidden');
   tocInitRegionFields(row);
@@ -891,7 +966,7 @@ function tocReadForm(){
     name:v('name'), phone:v('phone'), wechat:v('wechat'), email:v('email'), gender:v('gender'),
     country:country, province:country==='中国'?v('province'):'', city:city,
     district:country==='中国'?v('district'):'',
-    address:v('address'), id_card:v('id_card'), birthday:v('birthday'), anniversary:v('anniversary'),
+    address:v('address'), id_card:v('id_card'), id_type:v('id_type')||'内地身份证', birthday:v('birthday'), anniversary:v('anniversary'),
     source_code:v('source'), industry:v('industry'), career_background:v('career'),
     occupation:v('occupation'), education:v('education'), school:v('school'),
     referral_ability:v('referral'),
@@ -918,11 +993,11 @@ function tocRecalcPreview(){
 async function tocSave(){
   var row=tocReadForm();
   if(!row.name){showToast('请填写客户姓名');var e=document.getElementById('toc-f-name');if(e)e.focus();return}
-  if(row.id_card&&tocAgeFromIdCard(row.id_card)==null){showToast('身份证号码格式不正确（支持 18 位或 15 位）');var e2=document.getElementById('toc-f-id_card');if(e2)e2.focus();return}
+  if(row.id_card&&!tocIdValid(row.id_card,row.id_type)){showToast(tocIdTypeOf(row.id_type).err);var e2=document.getElementById('toc-f-id_card');if(e2)e2.focus();return}
   if(row.age!==''&&(isNaN(row.age)||row.age<0||row.age>129||Math.floor(row.age)!==row.age)){showToast('年龄请填写 0-129 的整数');var e3=document.getElementById('toc-f-age');if(e3)e3.focus();return}
   if(!tocLocalMode)await tocDetectNewCols();
   // 之前检测缺列时，保存前强制重检一次：用户刚执行完 SQL 可直接保存，无需刷新
-  if(!tocLocalMode&&tocNewColsReady===false)await tocDetectNewCols(true);
+  if(!tocLocalMode&&(tocNewColsReady===false||tocIdTypeReady===false))await tocDetectNewCols(true);
   if(!tocLocalMode&&tocNewColsReady===false){
     var filledNew=TOC_NEW_COLS.filter(function(k){
       var v=row[k];
@@ -931,8 +1006,12 @@ async function tocSave(){
     });
     if(filledNew.length){showToast('新增字段尚未建列，请先执行 sql/toc_customers_add_fields.sql 后刷新页面','error');return}
   }
+  if(!tocLocalMode&&tocIdTypeReady===false&&row.id_type&&row.id_type!=='内地身份证'){
+    showToast('证件类型字段尚未建列，请先执行 sql/toc_customers_add_fields.sql 后刷新页面','error');return;
+  }
   var payload=tocPayload(row);
   if(!tocLocalMode&&tocNewColsReady===false)TOC_NEW_COLS.forEach(function(k){delete payload[k]});
+  if(!tocLocalMode&&tocIdTypeReady===false)delete payload.id_type;
   if(currentUser&&currentUser.id&&!tocEditId)payload.created_by=currentUser.id;
   if(tocLocalMode){
     if(tocEditId){
@@ -1023,7 +1102,8 @@ function tocOpenDetail(id){
         '<div><span>省 / 直辖市</span><b>'+tocEsc(r.province||'未填写')+'</b></div>'+
         '<div><span>市 / 自治州</span><b>'+tocEsc(r.city||'未填写')+'</b></div>'+
         '<div><span>区 / 县</span><b>'+tocEsc(r.district||'未填写')+'</b></div>'+
-        '<div><span>身份证号码</span><b>'+tocEsc(r.id_card||'未填写')+'</b></div>'+
+        '<div><span>证件类型</span><b>'+tocEsc(tocIdTypeOf(r.id_type).label)+'</b></div>'+
+        '<div><span>证件号码</span><b>'+tocEsc(r.id_card||'未填写')+'</b></div>'+
         '<div><span>生日</span><b>'+tocEsc(r.birthday||'未填写')+'</b></div>'+
         '<div><span>年龄</span><b>'+(r.age!=null&&r.age!==''?tocEsc(r.age)+' 岁':'未填写')+'</b></div>'+
         '<div><span>结婚纪念日</span><b>'+tocEsc(r.anniversary||'未填写')+'</b></div>'+
