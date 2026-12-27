@@ -63,6 +63,9 @@ var TOC_POLICY_FIELDS = [
   {key:'pay_period', label:'缴费期间', ph:'如 20年'},
   {key:'cover_period', label:'保险期间', ph:'如 终身'}
 ];
+// 详情页展示：多一列「缴费方案」（表单里方案是下拉，不占独立列）
+var TOC_POLICY_DETAIL_FIELDS = TOC_POLICY_FIELDS.slice(0, 2)
+  .concat([{key:'plan_name', label:'缴费方案'}], TOC_POLICY_FIELDS.slice(2));
 function tocDraftList(kind){return kind==='family'?tocFamilyDraft:tocPolicyDraft}
 function tocDraftFields(kind){return kind==='family'?TOC_FAMILY_FIELDS:TOC_POLICY_FIELDS}
 function tocDraftChange(kind,idx,key,val){var l=tocDraftList(kind);if(l[idx])l[idx][key]=val}
@@ -80,7 +83,12 @@ function tocRenderDraft(kind){
       var v=row&&row[f.key]!=null?String(row[f.key]):'';
       if(f.type==='product'){
         var opts=(typeof insWsProductOptionsHtml==='function')?insWsProductOptionsHtml(v):'<option value="">不关联 / 手动填写</option>';
-        return '<td class="toc-draft-product"><select onchange="tocPolicyPickProduct('+idx+',this.value)">'+opts+'</select></td>';
+        var planSel='';
+        if(typeof insWsPlanOptionsHtml==='function'){
+          var pOpts=insWsPlanOptionsHtml(v, row&&row.plan_id);
+          if(pOpts)planSel='<select class="toc-draft-plan" title="常用缴费方案（套用后仍可手改金额/期限）" onchange="tocPolicyPickPlan('+idx+',this.value)">'+pOpts+'</select>';
+        }
+        return '<td class="toc-draft-product"><select onchange="tocPolicyPickProduct('+idx+',this.value)">'+opts+'</select>'+planSel+'</td>';
       }
       if(f.type==='select'){
         return '<td><select onchange="tocDraftChange(\''+kind+'\','+idx+',\''+f.key+'\',this.value)">'+
@@ -836,7 +844,8 @@ function tocOpenForm(id){
     '<div class="toc-subtable-wrap"><table class="toc-subtable"><thead><tr>'+
     TOC_POLICY_FIELDS.map(function(f){return '<th>'+tocEsc(f.label)+'</th>'}).join('')+'<th></th></tr></thead>'+
     '<tbody id="toc-policy-body"></tbody></table></div>'+
-    '<button type="button" class="toc-draft-add" onclick="tocDraftAdd(\'policy\')">＋ 添加保单</button></div>';
+    '<button type="button" class="toc-draft-add" onclick="tocDraftAdd(\'policy\')">＋ 添加保单</button>'+
+    '<div class="toc-field-hint" style="margin-top:6px">同一产品只需在产品库建一次：选中「关联产品」后可在「常用方案」里套用预设金额 / 期限，也可直接改本客户的保费、保额、缴费期间、保险期间（只影响本客户，不改产品库）。</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">🔗 名单来源（来源代号 + 备注）</div><div class="toc-field-grid">'+
     tocSelectHtml('toc-f-source','名单来源',srcOpts,tocSourceLabel(row.source_code),false)+'</div></div>';
   html+='<div class="toc-form-sec"><div class="toc-sec-title">⭐ 客户评分（7 项计分）</div>'+
@@ -1032,7 +1041,7 @@ function tocOpenDetail(id){
         '<div><span>地址</span><b>'+tocEsc(r.address||'未填写')+'</b></div>'+
       '</div></div>'+
     '<div class="toc-form-sec"><div class="toc-sec-title">👨‍👩‍👧 家庭状况（家庭成员）</div>'+detailTable(TOC_FAMILY_FIELDS,fmList)+'</div>'+
-    '<div class="toc-form-sec"><div class="toc-sec-title">🛡 保障状况（已有保单）</div>'+detailTable(TOC_POLICY_FIELDS,polList)+'</div>'+
+    '<div class="toc-form-sec"><div class="toc-sec-title">🛡 保障状况（已有保单）</div>'+detailTable(TOC_POLICY_DETAIL_FIELDS,polList)+'</div>'+
     (r.notes?'<div class="toc-form-sec"><div class="toc-sec-title">💬 备注</div><div class="toc-detail-notes">'+tocEsc(r.notes)+'</div></div>':'');
   document.getElementById('toc-detail-modal').classList.remove('hidden');
   if(typeof insWsEnsureForm==='function'){try{insWsEnsureForm()}catch(e){console.warn('[insWsEnsureForm]',e)}}

@@ -3396,3 +3396,26 @@ body.dk .toc-an-insight.is-good,body.dk .toc-an-insight.is-warn,body.dk .toc-an-
   #ins-ws-modal .sheet-body{padding:12px 14px 18px}
   #ins-ws-modal .modal-actions{padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px))}
 }
+/* ── 产品「常用缴费方案」：一个产品多个方案，客户按需套用/改金额与期限 ── */
+.ins-ws-table{min-width:1080px}
+.ins-ws-dash{color:var(--text3)}
+.ins-ws-plan-chips{display:flex;flex-wrap:wrap;gap:4px;max-width:220px}
+.ins-ws-plan-chip{display:inline-block;font-size:10.5px;line-height:1.5;padding:1px 7px;border-radius:var(--radius-full);background:var(--primary-light);color:var(--primary);white-space:nowrap}
+.ins-ws-plans-sec{margin-top:2px;padding-top:10px;border-top:1px dashed var(--border)}
+.ins-ws-plans-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ins-ws-plans-head label{font-size:12px;color:var(--text2);font-weight:600}
+.ins-ws-plans-hint{font-size:11px;color:var(--text3);line-height:1.6;margin:4px 0 8px}
+.ins-ws-plan-list{display:flex;flex-direction:column;gap:8px}
+.ins-ws-plan-empty{font-size:11.5px;color:var(--text3);padding:9px 10px;border:1px dashed var(--border);border-radius:var(--radius-sm);text-align:center;line-height:1.6}
+.ins-ws-plan-row{display:grid;grid-template-columns:1.1fr 1fr 1fr .8fr .8fr 28px;gap:6px;align-items:end;padding:8px;border:1px solid var(--border-light);border-radius:var(--radius-sm);background:var(--bg)}
+.ins-ws-plan-cell{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ins-ws-plan-cell span{font-size:10.5px;color:var(--text3)}
+.ins-ws-field .ins-ws-plan-cell input{width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:5px;background:var(--card);color:var(--text);font-size:12px;padding:6px 7px;min-height:30px}
+.ins-ws-plan-del{align-self:end;height:30px;width:28px;border:1px solid var(--border);background:var(--card);color:var(--danger);border-radius:5px;padding:0;line-height:1}
+.ins-ws-plan-del:hover{border-color:var(--danger);background:var(--danger-light)}
+.toc-subtable select.toc-draft-plan{display:block;margin-top:4px;min-width:170px;max-width:220px;font-size:11px;border-style:dashed;background:var(--bg)}
+@media(max-width:520px){
+  .ins-ws-plan-row{grid-template-columns:1fr 1fr}
+  .ins-ws-plan-del{grid-column:1/-1;justify-self:stretch;width:100%}
+  .toc-draft-product select,.toc-subtable select.toc-draft-plan{min-width:140px;max-width:170px}
+}

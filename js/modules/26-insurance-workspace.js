@@ -99,6 +99,19 @@ var INS_PRODUCT_FIELDS = [
   { key: 'tags', label: '标签', ph: '如 主推 / 高净值 / 少儿' },
   { key: 'notes', label: '产品亮点 / 备注', type: 'textarea' }
 ];
+var insWsPlanDraft = []; // 产品弹窗中编辑的「常用缴费方案」草稿
+
+// 方案展示文案：方案名，没有则用「缴费期间 · 保费」拼一个
+function insWsPlanText(pl) {
+  if (!pl) return '';
+  return insWsStr(pl.label) || [insWsStr(pl.payPeriod), insWsStr(pl.premium)].filter(Boolean).join(' · ') || insWsStr(pl.premium) || '方案';
+}
+function insWsPlanDetail(pl) {
+  if (!pl) return '';
+  return [['保费', pl.premium], ['保额', pl.coverage], ['缴费期', pl.payPeriod], ['保险期', pl.coverPeriod]]
+    .filter(function (x) { return insWsStr(x[1]); })
+    .map(function (x) { return x[0] + ' ' + insWsStr(x[1]); }).join(' · ');
+}
 
 // ── 基础工具 ────────────────────────────────────────────────────────────
 function insWsFreshState() {
@@ -164,12 +177,26 @@ function insWsNormalize(raw) {
       var id = insWsStr(p.id) || ('p' + Date.now().toString(36) + i);
       if (seen[id]) id = id + '_' + i;
       seen[id] = 1;
+      var seenPlan = {}, plans = [];
+      if (Array.isArray(p.plans)) {
+        p.plans.forEach(function (pl, j) {
+          if (!pl || typeof pl !== 'object') return;
+          var pid = insWsStr(pl.id) || ('pl' + i + '_' + j);
+          if (seenPlan[pid]) pid = pid + '_' + j;
+          seenPlan[pid] = 1;
+          var o = {
+            id: pid, label: insWsStr(pl.label), premium: insWsStr(pl.premium), coverage: insWsStr(pl.coverage),
+            payPeriod: insWsStr(pl.payPeriod), coverPeriod: insWsStr(pl.coverPeriod)
+          };
+          if (o.label || o.premium || o.coverage || o.payPeriod || o.coverPeriod) plans.push(o);
+        });
+      }
       return {
         id: id, name: insWsStr(p.name), insurer: insWsStr(p.insurer), category: insWsStr(p.category),
         currency: insWsStr(p.currency), premiumHint: insWsStr(p.premiumHint), coverageHint: insWsStr(p.coverageHint),
         payPeriod: insWsStr(p.payPeriod), coverPeriod: insWsStr(p.coverPeriod), commission: insWsStr(p.commission),
         status: ['在售', '主推', '停售'].indexOf(p.status) >= 0 ? p.status : '在售',
-        tags: insWsStr(p.tags), notes: insWsStr(p.notes),
+        tags: insWsStr(p.tags), notes: insWsStr(p.notes), plans: plans,
         createdAt: p.createdAt || new Date().toISOString(), updatedAt: p.updatedAt || p.createdAt || new Date().toISOString()
       };
     });
@@ -343,6 +370,36 @@ function insWsProductOptionsHtml(cur) {
   });
   return h;
 }
+function insWsPlanById(p, planId) {
+  if (!p || !Array.isArray(p.plans)) return null;
+  return p.plans.filter(function (x) { return x.id === planId })[0] || null;
+}
+// 把某个常用方案的保费/保额/缴费期间/保险期间套到客户保单行（写入客户自己的保单，不改产品库）
+function insWsApplyPlanFields(row, p, pl) {
+  row.plan_id = pl ? pl.id : '';
+  row.plan_name = pl ? insWsPlanText(pl) : '';
+  if (!pl) return;
+  row.premium = pl.premium || (p && p.premiumHint) || '';
+  row.coverage = pl.coverage || (p && p.coverageHint) || '';
+  row.pay_period = pl.payPeriod || (p && p.payPeriod) || '';
+  row.cover_period = pl.coverPeriod || (p && p.coverPeriod) || '';
+}
+// 保单行内「常用方案」下拉选项；产品没有方案时返回空串（不显示下拉）
+function insWsPlanOptionsHtml(productId, cur) {
+  var p = insWsProductById(productId);
+  var list = (p && Array.isArray(p.plans)) ? p.plans : [];
+  if (!list.length) return '';
+  var h = '<option value="">自定义金额 / 期限</option>';
+  if (cur && !list.some(function (pl) { return pl.id === cur })) {
+    h += '<option value="' + insEsc(cur) + '" selected>原方案（产品库已调整）</option>';
+  }
+  list.forEach(function (pl) {
+    var txt = insWsPlanText(pl), detail = insWsPlanDetail(pl);
+    h += '<option value="' + insEsc(pl.id) + '"' + (cur === pl.id ? ' selected' : '') + '>' +
+      insEsc(txt + (detail ? '（' + detail + '）' : '')) + '</option>';
+  });
+  return h;
+}
 // 由 23-toc-crm.js 的保单明细下拉 onchange 调用
 function tocPolicyPickProduct(idx, id) {
   var list = (typeof tocPolicyDraft !== 'undefined') ? tocPolicyDraft : null;
@@ -351,15 +408,26 @@ function tocPolicyPickProduct(idx, id) {
   row.product_id = id || '';
   row.line = p ? p.line : '';
   row.insurer = p ? (p.insurer || '') : '';
+  row.plan_id = ''; row.plan_name = '';
   if (p) {
     row.ins_name = p.name || row.ins_name || '';
-    if (!row.premium) row.premium = p.premiumHint || '';
-    if (!row.coverage) row.coverage = p.coverageHint || '';
-    if (!row.pay_period) row.pay_period = p.payPeriod || '';
-    if (!row.cover_period) row.cover_period = p.coverPeriod || '';
+    row.premium = p.premiumHint || '';
+    row.coverage = p.coverageHint || '';
+    row.pay_period = p.payPeriod || '';
+    row.cover_period = p.coverPeriod || '';
     if (p.currency) row.currency = String(p.currency).split(' ')[0];
     row.linked_at = row.linked_at || insWsToday();
+    // 只设了一个常用方案时直接套用，省一步选择
+    if (Array.isArray(p.plans) && p.plans.length === 1) insWsApplyPlanFields(row, p, p.plans[0]);
   }
+  if (typeof tocRenderDraft === 'function') tocRenderDraft('policy');
+}
+// 保单行内选择「常用方案」：套用该方案的金额与期限，之后仍可手改
+function tocPolicyPickPlan(idx, planId) {
+  var list = (typeof tocPolicyDraft !== 'undefined') ? tocPolicyDraft : null;
+  if (!list || !list[idx]) return;
+  var row = list[idx], p = insWsProductById(row.product_id);
+  insWsApplyPlanFields(row, p, planId ? insWsPlanById(p, planId) : null);
   if (typeof tocRenderDraft === 'function') tocRenderDraft('policy');
 }
 // 打开客户表单时预加载两个工作区产品；加载完成后重绘保单明细
@@ -491,11 +559,17 @@ function insWsProductsHtml(line) {
   s.ranking.forEach(function (x) { if (x.product) cntByProd[x.product.id] = x.count });
   if (!list.length) {
     return '<div class="ins-ws-card ins-ws-empty"><div class="ins-ws-empty-icon">📦</div>' +
-      '<b>还没有录入' + insEsc(d.short) + '产品</b><p>先建立产品库，客户买了保险后就能在客户档案的「保障状况」里直接关联对应产品，并自动汇总到成交关联。</p>' +
+      '<b>还没有录入' + insEsc(d.short) + '产品</b><p>每个产品只需录入一次（同一产品不同客户的保费 / 期限可在客户保单里单独改，也可预设多个常用缴费方案）。' +
+      '客户买了保险后，在客户档案「保障状况」里关联产品即可自动汇总到成交关联。</p>' +
       '<button type="button" class="btn btn-primary" onclick="insWsOpenProduct(\'' + line + '\')">＋ 录入第一个产品</button></div>';
   }
   var rows = list.map(function (p) {
     var cls = p.status === '主推' ? 'is-main' : p.status === '停售' ? 'is-off' : '';
+    var plans = Array.isArray(p.plans) ? p.plans : [];
+    var plansCell = plans.length ? '<div class="ins-ws-plan-chips">' + plans.map(function (pl) {
+      var detail = insWsPlanDetail(pl);
+      return '<span class="ins-ws-plan-chip" title="' + insEsc(detail) + '">' + insEsc(insWsPlanText(pl)) + '</span>';
+    }).join('') + '</div>' : '<span class="ins-ws-dash">—</span>';
     return '<tr class="' + cls + '">' +
       '<td><b>' + insEsc(p.name) + '</b>' + (p.tags ? '<small class="ins-ws-tag">' + insEsc(p.tags) + '</small>' : '') + '</td>' +
       '<td>' + (insEsc(p.insurer) || '—') + '</td>' +
@@ -503,15 +577,16 @@ function insWsProductsHtml(line) {
       '<td>' + (insEsc(String(p.currency || '').split(' ')[0]) || '—') + '</td>' +
       '<td>' + (insEsc(p.premiumHint) || '—') + '<small>' + (insEsc(p.coverageHint) || '') + '</small></td>' +
       '<td>' + (insEsc(p.payPeriod) || '—') + '<small>' + (insEsc(p.coverPeriod) || '') + '</small></td>' +
+      '<td>' + plansCell + '</td>' +
       '<td><span class="ins-ws-status ' + cls + '">' + insEsc(p.status) + '</span></td>' +
       '<td>' + (cntByProd[p.id] || 0) + ' 件</td>' +
       '<td class="ins-ws-op"><button type="button" title="编辑" onclick="insWsOpenProduct(\'' + line + '\',\'' + insEsc(p.id) + '\')">✏️</button>' +
       '<button type="button" title="删除" onclick="insWsDeleteProduct(\'' + line + '\',\'' + insEsc(p.id) + '\')">✕</button></td></tr>';
   }).join('');
   return '<div class="ins-ws-card"><div class="ins-ws-card-head"><h3>📦 产品库（' + list.length + '）</h3>' +
-    '<span class="ins-ws-hint">在客户档案「保障状况（已有保单）」的「关联产品」列选择这里的产品</span></div>' +
+    '<span class="ins-ws-hint">同一产品只建一次 · 可设多个常用方案；客户档案关联产品后选用方案或直接改金额 / 期限，互不影响</span></div>' +
     '<div class="ins-ws-table-wrap"><table class="ins-ws-table"><thead><tr>' +
-    ['产品名称', '保险公司', '险种', '币种', '参考保费 / 保额', '缴费 / 保险期间', '状态', '关联件数', ''].map(function (x) { return '<th>' + x + '</th>' }).join('') +
+    ['产品名称', '保险公司', '险种', '币种', '参考保费 / 保额', '缴费 / 保险期间', '常用方案', '状态', '关联件数', ''].map(function (x) { return '<th>' + x + '</th>' }).join('') +
     '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 }
 
@@ -612,15 +687,16 @@ function insWsDealsHtml(line) {
     return '<tr><td><a href="javascript:;" onclick="insWsOpenCustomer(\'' + insEsc(x.customer && x.customer.id) + '\')">' +
       insEsc((x.customer && x.customer.name) || '未命名客户') + '</a></td>' +
       '<td>' + insEsc(x.product ? x.product.name : (po.ins_name || '未指定产品')) + '</td>' +
+      '<td>' + (insEsc(po.plan_name) || '—') + '</td>' +
       '<td>' + (insEsc(po.insured) || '—') + '</td><td>' + (insEsc(po.premium) || '—') + '</td>' +
       '<td>' + (insEsc(po.coverage) || '—') + '</td><td>' + (insEsc(po.pay_period) || '—') + '</td>' +
       '<td>' + (insEsc(po.linked_at) || '—') + '</td></tr>';
-  }).join('') : '<tr><td colspan="7" class="ins-ws-empty-sm">暂无成交关联记录</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="ins-ws-empty-sm">暂无成交关联记录</td></tr>';
   return '<div class="ins-ws-card"><div class="ins-ws-card-head"><h3>📈 产品成交结构（' + s.count + ' 件 / ' + s.customers + ' 位客户 / ' + insWsMoney(s.premium) + '）</h3></div>' + rank + '</div>' +
     '<div class="ins-ws-card"><div class="ins-ws-card-head"><h3>🤝 成交明细</h3>' +
     '<span class="ins-ws-hint">点客户名可打开客户档案</span></div>' +
     '<div class="ins-ws-table-wrap"><table class="ins-ws-table"><thead><tr>' +
-    ['客户', '关联产品', '被保险人', '保费', '保额', '缴费期', '关联日期'].map(function (x) { return '<th>' + x + '</th>' }).join('') +
+    ['客户', '关联产品', '缴费方案', '被保险人', '保费', '保额', '缴费期', '关联日期'].map(function (x) { return '<th>' + x + '</th>' }).join('') +
     '</tr></thead><tbody>' + details + '</tbody></table></div></div>' +
     (unlinked ? '<div class="ins-ws-card ins-ws-tip">💡 还有 <b>' + unlinked + '</b> 张保单未关联产品。' +
       '打开客户档案 → 「保障状况（已有保单）」→ 在「关联产品」列选择对应产品，即可纳入' + insEsc(d.short) + '工作区统计。' +
@@ -663,6 +739,50 @@ function insWsSelectField(label, id, options, val, allowEmpty) {
     }).join('') + '</select></div>';
 }
 
+// ── 常用缴费方案（产品弹窗内的动态行） ──────────────────────────────────
+function insWsPlanDraftSet(i, key, val) { if (insWsPlanDraft[i]) insWsPlanDraft[i][key] = val }
+function insWsPlanRowHtml(pl, i) {
+  pl = pl || {};
+  function cell(key, label, ph) {
+    return '<div class="ins-ws-plan-cell"><span>' + label + '</span><input value="' + insEsc(pl[key] || '') +
+      '" placeholder="' + insEsc(ph) + '" oninput="insWsPlanDraftSet(' + i + ',\'' + key + '\',this.value)"></div>';
+  }
+  return '<div class="ins-ws-plan-row">' +
+    cell('label', '方案名称', '如 5年缴') +
+    cell('premium', '保费', '如 1万美元/年') +
+    cell('coverage', '保额', '如 50万') +
+    cell('payPeriod', '缴费期间', '如 5年') +
+    cell('coverPeriod', '保险期间', '如 终身') +
+    '<button type="button" class="ins-ws-plan-del" title="删除该方案" onclick="insWsRemovePlanRow(' + i + ')">✕</button></div>';
+}
+function insWsRenderPlanRows() {
+  var box = document.getElementById('ins-ws-plan-list'); if (!box) return;
+  box.innerHTML = insWsPlanDraft.length
+    ? insWsPlanDraft.map(insWsPlanRowHtml).join('')
+    : '<div class="ins-ws-plan-empty">暂无常用方案：点击「＋ 添加方案」预设；不添加也可以在客户保单里直接改保费和期限</div>';
+}
+function insWsAddPlanRow() {
+  insWsPlanDraft.push({ id: '', label: '', premium: '', coverage: '', payPeriod: '', coverPeriod: '' });
+  insWsRenderPlanRows();
+  var box = document.getElementById('ins-ws-plan-list');
+  var last = box && box.querySelector('.ins-ws-plan-row:last-child input');
+  if (last) last.focus();
+}
+function insWsRemovePlanRow(i) { insWsPlanDraft.splice(i, 1); insWsRenderPlanRows() }
+function insWsCleanPlans() {
+  var out = [];
+  (insWsPlanDraft || []).forEach(function (pl) {
+    if (!pl) return;
+    var o = {};
+    ['label', 'premium', 'coverage', 'payPeriod', 'coverPeriod'].forEach(function (k) {
+      o[k] = String(pl[k] == null ? '' : pl[k]).trim();
+    });
+    if (!o.label && !o.premium && !o.coverage && !o.payPeriod && !o.coverPeriod) return;
+    o.id = String(pl.id || '').trim() || insWsNewId();
+    out.push(o);
+  });
+  return out;
+}
 // ── 产品录入 ────────────────────────────────────────────────────────────
 function insWsOpenProduct(line, id) {
   line = line || insWsCurrent;
@@ -670,6 +790,7 @@ function insWsOpenProduct(line, id) {
   var p = id ? (st.data.products || []).filter(function (x) { return x.id === id })[0] : null;
   if (id && !p) { showToast('未找到该产品'); return }
   p = p || {};
+  insWsPlanDraft = (Array.isArray(p.plans) ? p.plans : []).map(function (x) { return Object.assign({}, x) });
   insWsModalCtx = { line: line, id: id || '' };
   var fields = INS_PRODUCT_FIELDS.map(function (f) {
     var val = p[f.key] || '';
@@ -683,10 +804,17 @@ function insWsOpenProduct(line, id) {
     return '<div class="ins-ws-field"><label>' + insEsc(f.label) + '</label><input id="' + idAttr + '" value="' + insEsc(val) +
       '" placeholder="' + insEsc(f.ph || '') + '"' + (f.list ? ' list="' + f.list + '"' : '') + '></div>';
   }).join('');
-  var html = insWsFormGrid(fields) +
+  var plansHtml = '<div class="ins-ws-field is-wide ins-ws-plans-sec">' +
+    '<div class="ins-ws-plans-head"><label>常用缴费方案（可选 · 同一产品可设多个）</label>' +
+    '<button type="button" class="ins-ws-mini" onclick="insWsAddPlanRow()">＋ 添加方案</button></div>' +
+    '<div class="ins-ws-plans-hint">同一个产品只建一次。这里可预设不同客户常见的「保费 / 保额 / 缴费期间 / 保险期间」组合；' +
+    '客户保单里关联产品后可套用某个方案，也可直接改该客户的金额和期限，只影响该客户，不会改动产品库。</div>' +
+    '<div id="ins-ws-plan-list" class="ins-ws-plan-list"></div></div>';
+  var html = insWsFormGrid(fields + plansHtml) +
     '<datalist id="ins-ws-insurer-list">' + d.insurers.map(function (x) { return '<option value="' + insEsc(x) + '">' }).join('') + '</datalist>' +
-    '<div class="ins-ws-hint">带 * 为必填。选择产品保存后，可在客户档案「保障状况」的「关联产品」列直接选用；参考保费/保额会自动带出，仍可手动改。</div>';
+    '<div class="ins-ws-hint">带 * 为必填。上面的参考保费 / 保额 / 期限作为默认值；每个客户在保单明细里都可以单独修改金额和期限。</div>';
   insWsModal((id ? '编辑' : '录入') + d.short + '产品', html, insWsSaveProduct, '保存产品');
+  insWsRenderPlanRows();
 }
 function insWsSaveProduct() {
   var ctx = insWsModalCtx; if (!ctx) return;
@@ -695,6 +823,7 @@ function insWsSaveProduct() {
   if (!name) { showToast('请填写产品名称', 'error'); return }
   var obj = {};
   INS_PRODUCT_FIELDS.forEach(function (f) { obj[f.key] = insWsField(f.key) });
+  obj.plans = insWsCleanPlans();
   obj.status = obj.status || '在售';
   obj.currency = obj.currency || d.currencies[0];
   var now = new Date().toISOString();
