@@ -709,6 +709,27 @@ function insWsOpenCustomer(id) {
   if (typeof tocOpenDetail === 'function') tocOpenDetail(id);
   else if (typeof tocSwitchTab === 'function') tocSwitchTab('customers');
 }
+// 个人客户卡片上的「已购保险」摘要：成交录入 / 客户档案保障状况保存后自动显示
+function insWsCustomerPoliciesHtml(cust) {
+  var arr = (typeof tocAsArray === 'function') ? tocAsArray(cust && cust.policies) : (Array.isArray(cust && cust.policies) ? cust.policies : []);
+  var list = arr.filter(function (po) { return po && typeof po === 'object' && (po.ins_name || po.product_id || po.premium || po.coverage); });
+  if (!list.length) return '';
+  var items = list.map(function (po) {
+    var p = po.product_id ? insWsProductById(po.product_id) : null;
+    var name = po.ins_name || (p && p.name) || '未填写保险名称';
+    var parts = [];
+    if (po.plan_name) parts.push(po.plan_name);
+    if (po.premium) parts.push(po.premium);
+    if (po.coverage) parts.push('保额 ' + po.coverage);
+    if (po.pay_period) parts.push(po.pay_period);
+    var chip = p ? '<span class="ins-ws-chip is-mini">' + insEsc(insWsDict(p.line).short) + '</span>'
+      : (po.product_id ? '<span class="ins-ws-chip is-mini is-warn">产品已删除</span>'
+        : '<span class="ins-ws-chip is-mini is-warn">未关联产品</span>');
+    return '<li><span class="toc-card-pol-name"><b>' + insEsc(name) + '</b>' + chip + '</span>' +
+      (parts.length ? '<small>' + insEsc(parts.join(' · ')) + '</small>' : '') + '</li>';
+  }).join('');
+  return '<div class="toc-card-pols"><div class="toc-card-pol-head">🛡 已购保险 <b>' + list.length + '</b> 份</div><ul>' + items + '</ul></div>';
+}
 
 // ── 录入 / 修改 / 删除成交（直接写入客户档案的保单明细） ──────────────
 function insWsCustomerOptionsHtml(cur) {
@@ -760,10 +781,30 @@ function insWsDealOnPlan() {
   insWsSetFieldVal('deal-coverPeriod', pl.coverPeriod || (p && p.coverPeriod) || '');
 }
 function insWsOpenDeal(line, custId, idx) {
+  try { insWsOpenDealInner(line, custId, idx) } catch (e) {
+    console.error('[insWsOpenDeal]', e);
+    showToast('打开录入成交失败：' + ((e && e.message) || e), 'error');
+  }
+}
+function insWsDealGoProduct(line) {
+  insWsCloseModal();
+  insWsOpenProduct(line || insWsCurrent);
+}
+function insWsOpenDealInner(line, custId, idx) {
   line = line || insWsCurrent;
   var d = insWsDict(line), prods = insWsProducts(line);
-  if (!prods.length) { showToast('请先在「📦 产品库」录入' + d.short + '产品', 'error'); return; }
   var editing = custId != null && idx != null && idx !== '';
+  if (!prods.length && !editing) {
+    // 产品库为空时不再悄悄退出：弹窗明确提示并给出一键去录入产品
+    insWsModalCtx = null;
+    insWsModal('＋ 录入成交 · ' + d.short,
+      '<div class="ins-ws-deal-empty"><div class="ins-ws-empty-icon">📦</div>' +
+      '<b>' + insEsc(d.short) + '产品库还是空的</b>' +
+      '<p>录入成交前，请先在「📦 产品库」录入至少一个' + insEsc(d.short) + '产品；<br>成交会关联到该产品，并按产品汇总保费、件数与年度达成。</p>' +
+      '<button type="button" class="btn btn-primary" onclick="insWsDealGoProduct(\'' + line + '\')">＋ 去录入' + insEsc(d.short) + '产品</button></div>',
+      null, '关闭');
+    return;
+  }
   var rows = (typeof tocRows !== 'undefined') ? (tocRows || []) : [];
   var cust = editing ? rows.filter(function (r) { return r.id === custId })[0] : null;
   var po = editing && cust ? tocAsArray(cust.policies)[idx] : null;
@@ -895,15 +936,29 @@ function insWsModal(title, bodyHtml, saveFn, okText) {
   if (!m || !b || !ok) return;
   if (t) t.textContent = title;
   b.innerHTML = bodyHtml;
+  ok.style.display = typeof saveFn === 'function' ? '' : 'none';
   ok.textContent = okText || '保存';
-  insWsModalSaveFn = saveFn;
+  insWsModalSaveFn = typeof saveFn === 'function' ? saveFn : null;
   m.classList.remove('hidden');
+  b.scrollTop = 0;
 }
 function insWsCloseModal() {
   var m = document.getElementById('ins-ws-modal'); if (m) m.classList.add('hidden');
   insWsModalSaveFn = null; insWsModalCtx = null;
 }
-function insWsModalSave() { if (insWsModalSaveFn) insWsModalSaveFn() }
+function insWsModalSave() {
+  if (!insWsModalSaveFn) return;
+  try {
+    var r = insWsModalSaveFn();
+    if (r && typeof r.catch === 'function') r.catch(function (e) {
+      console.error('[insWsModalSave]', e);
+      showToast('保存失败：' + ((e && e.message) || e), 'error');
+    });
+  } catch (e) {
+    console.error('[insWsModalSave]', e);
+    showToast('保存失败：' + ((e && e.message) || e), 'error');
+  }
+}
 function insWsField(key) { var e = document.getElementById('ins-ws-f-' + key); return e ? String(e.value || '').trim() : '' }
 function insWsFormGrid(fieldsHtml) { return '<div class="ins-ws-form-grid">' + fieldsHtml + '</div>' }
 function insWsInputField(label, id, val, ph, type) {

@@ -3419,3 +3419,22 @@ body.dk .toc-an-insight.is-good,body.dk .toc-an-insight.is-warn,body.dk .toc-an-
   .ins-ws-plan-del{grid-column:1/-1;justify-self:stretch;width:100%}
   .toc-draft-product select,.toc-subtable select.toc-draft-plan{min-width:140px;max-width:170px}
 }
+
+/* ── 个人客户卡片：已购保险摘要（成交录入后自动显示） ── */
+.toc-card-pols{margin-top:9px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);cursor:default}
+.toc-card-pol-head{font-size:11px;color:var(--text2);display:flex;align-items:center;gap:5px;margin-bottom:5px}
+.toc-card-pol-head b{color:var(--primary)}
+.toc-card-pols ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.toc-card-pols li{display:flex;flex-wrap:wrap;align-items:center;gap:1px 8px;font-size:12px;line-height:1.45;min-width:0}
+.toc-card-pol-name{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%}
+.toc-card-pol-name b{font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
+.toc-card-pols li small{color:var(--text3);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.ins-ws-chip.is-mini{font-size:10px;padding:0 6px;line-height:1.6}
+.ins-ws-chip.is-warn{color:#f59e0b;border-color:rgba(245,158,11,.35);background:rgba(245,158,11,.1)}
+/* 录入成交：产品库为空时的弹窗引导 */
+.ins-ws-deal-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:22px 12px 14px}
+.ins-ws-deal-empty b{font-size:15px;color:var(--text)}
+.ins-ws-deal-empty p{margin:0 0 6px;font-size:13px;line-height:1.7;color:var(--text2)}
+@media(max-width:520px){
+  .toc-card-pol-name b{max-width:140px}
+}

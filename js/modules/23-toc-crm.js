@@ -741,8 +741,8 @@ function tocCardHtml(r){
       (r.age!=null&&r.age!==''?'<span>🎂 '+tocEsc(r.age)+'岁</span>':'')+
       (tocRegionText(r)?'<span>📍 '+tocEsc(tocRegionText(r))+'</span>':'')+
       (tocAsArray(r.family_members).length?'<span>👨‍👩‍👧 家庭成员 '+tocAsArray(r.family_members).length+' 人</span>':'')+
-      (tocAsArray(r.policies).length?'<span>🛡 保单 '+tocAsArray(r.policies).length+' 张</span>':'')+
     '</div>'+
+    (typeof insWsCustomerPoliciesHtml==='function'?insWsCustomerPoliciesHtml(r):'')+
     (r.id_card?'<div class="toc-card-id">🪪 '+tocEsc(tocMaskIdCard(r.id_card))+'</div>':'')+
     (tags.length?'<div class="toc-card-tags">'+tags.map(function(t){return '<span class="toc-tag">'+tocEsc(t)+'</span>'}).join('')+'</div>':'')+
     (r.notes?'<div class="toc-card-notes">'+tocEsc(r.notes)+'</div>':'')+
