@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👔</text></svg>">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-<link rel="stylesheet" href="css/app.css?v=ab402e1d">
+<link rel="stylesheet" href="css/app.css?v=eef4185d">
 
 <!-- 百度地图改为按需加载（见 js/app_v2.js 的 ensureBaiduMap），避免首屏同步阻塞 -->
 </head>
@@ -161,6 +161,8 @@
    <button class="toc-tab active" id="toc-tab-customers" onclick="tocSwitchTab('customers')">👥 个人客户</button>
    <button class="toc-tab" id="toc-tab-plan" onclick="tocSwitchTab('plan')">📅 工作计划</button>
    <button class="toc-tab" id="toc-tab-analytics" onclick="tocSwitchTab('analytics')">📊 数据分析</button>
+   <button class="toc-tab" id="toc-tab-domestic" onclick="tocSwitchTab('domestic')">🇨🇳 国内险</button>
+   <button class="toc-tab" id="toc-tab-hk" onclick="tocSwitchTab('hk')">🇭🇰 港险</button>
    <button class="toc-tab" id="toc-tab-rules" onclick="tocSwitchTab('rules')">📐 评分标准</button>
    <span class="toc-mode-hint">ToC 模式 · 个人客户评分管理</span>
   </div>
@@ -182,6 +184,8 @@
   </div>
   <div id="toc-panel-plan" class="hidden"></div>
   <div id="toc-panel-analytics" class="hidden"></div>
+  <div id="toc-panel-domestic" class="hidden"></div>
+  <div id="toc-panel-hk" class="hidden"></div>
   <div id="toc-panel-rules" class="hidden"></div>
  </div>
  <div id="client-view" class="hidden">
@@ -907,6 +911,21 @@
   <div class="modal-actions">
    <button class="btn-cancel" onclick="tocPlanCloseGoals()">取消</button>
    <button class="btn-save" onclick="tocPlanSaveGoals()">保存目标</button>
+  </div>
+ </div>
+</div>
+
+<!-- 保险业务工作区：产品 / 目标 / 渠道 / 任务 通用弹窗 -->
+<div class="modal-overlay hidden" id="ins-ws-modal">
+ <div class="modal-sheet ins-ws-sheet">
+  <div class="sheet-head">
+   <h3 id="ins-ws-modal-title">工作区</h3>
+   <button type="button" class="sheet-close" onclick="insWsCloseModal()" aria-label="关闭弹窗">&times;</button>
+  </div>
+  <div class="sheet-body" id="ins-ws-modal-body"></div>
+  <div class="modal-actions">
+   <button class="btn-cancel" onclick="insWsCloseModal()">取消</button>
+   <button class="btn-save" id="ins-ws-modal-save" onclick="insWsModalSave()">保存</button>
   </div>
  </div>
 </div>
@@ -2381,9 +2400,10 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 <script src="js/modules/20-tender-news.js?v=84cd865f"></script>
 <script src="js/modules/21-insights.js?v=73bc3160"></script>
 <script src="js/modules/22-client-map.js?v=91e11c13"></script>
-<script src="js/modules/23-toc-crm.js?v=20ba4db4"></script>
+<script src="js/modules/23-toc-crm.js?v=840a8db8"></script>
 <script src="js/modules/24-toc-plan.js?v=3a9abd42"></script>
 <script src="js/modules/25-toc-analytics.js?v=8d5ff9b6"></script>
+<script src="js/modules/26-insurance-workspace.js?v=f37e6c5b"></script>
 
 
 <!-- ===== END service-view ===== -->

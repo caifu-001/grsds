@@ -53,6 +53,7 @@ var TOC_FAMILY_FIELDS = [
 var TOC_RELATIONS = ['配偶','子女','父亲','母亲','岳父','岳母','公公','婆婆','兄弟姐妹','其他'];
 // 保障状况（保单明细）列
 var TOC_POLICY_FIELDS = [
+  {key:'product_id', label:'关联产品', type:'product'},
   {key:'ins_name', label:'保险名称', ph:'如 重疾险/年金险'},
   {key:'applicant', label:'投保人', ph:'投保人'},
   {key:'insured', label:'被保险人', ph:'被保险人'},
@@ -77,6 +78,10 @@ function tocRenderDraft(kind){
   body.innerHTML=list.map(function(row,idx){
     return '<tr>'+fields.map(function(f){
       var v=row&&row[f.key]!=null?String(row[f.key]):'';
+      if(f.type==='product'){
+        var opts=(typeof insWsProductOptionsHtml==='function')?insWsProductOptionsHtml(v):'<option value="">不关联 / 手动填写</option>';
+        return '<td class="toc-draft-product"><select onchange="tocPolicyPickProduct('+idx+',this.value)">'+opts+'</select></td>';
+      }
       if(f.type==='select'){
         return '<td><select onchange="tocDraftChange(\''+kind+'\','+idx+',\''+f.key+'\',this.value)">'+
           f.options.map(function(o){return '<option value="'+tocEsc(o)+'"'+(o===v?' selected':'')+'>'+(o||'请选择')+'</option>'}).join('')+'</select></td>';
@@ -466,6 +471,8 @@ function applyCrmMode(restoring){
       }
     });
     var fab=document.getElementById('main-fab');if(fab)fab.classList.add('hidden');
+    // 预加载国内险/港险工作区产品，供保单关联、详情页与成交统计使用
+    if(typeof insWsEnsureForm==='function'){try{insWsEnsureForm()}catch(e){console.warn('[insWsEnsureForm]',e)}}
     tocFillFilterOptions();
     tocSwitchTab('customers');
     tocLoad();
@@ -475,7 +482,8 @@ function applyCrmMode(restoring){
   }
 }
 function tocSwitchTab(tab){
-  var panels={customers:'toc-panel-customers',plan:'toc-panel-plan',analytics:'toc-panel-analytics',rules:'toc-panel-rules'};
+  var panels={customers:'toc-panel-customers',plan:'toc-panel-plan',analytics:'toc-panel-analytics',
+    domestic:'toc-panel-domestic',hk:'toc-panel-hk',rules:'toc-panel-rules'};
   if(!panels[tab])tab='customers';
   Object.keys(panels).forEach(function(k){
     var p=document.getElementById(panels[k]);if(p)p.classList.toggle('hidden',k!==tab);
@@ -484,6 +492,7 @@ function tocSwitchTab(tab){
   if(tab==='rules')tocRenderRules();
   else if(tab==='plan'&&typeof tocPlanEnter==='function')tocPlanEnter();
   else if(tab==='analytics'&&typeof tocAnalyticsRender==='function')tocAnalyticsRender();
+  else if((tab==='domestic'||tab==='hk')&&typeof insWsEnter==='function')insWsEnter(tab);
 }
 
 // ── 本地暂存兜底（云端表尚未创建时也能先用） ────────────────────────────
@@ -698,6 +707,9 @@ function tocRender(){
   if(typeof tocOnCustomersChanged==='function'){
     try{tocOnCustomersChanged()}catch(e){console.warn('[tocOnCustomersChanged]',e)}
   }
+  if(typeof insWsOnCustomersChanged==='function'){
+    try{insWsOnCustomersChanged()}catch(e){console.warn('[insWsOnCustomersChanged]',e)}
+  }
 }
 function tocCardHtml(r){
   var c=tocCalc(r);
@@ -859,6 +871,8 @@ function tocOpenForm(id){
   tocRecalcPreview();
   document.getElementById('toc-form-modal').classList.remove('hidden');
   tocInitRegionFields(row);
+  // 预加载国内险/港险工作区产品，供保单「关联产品」下拉使用
+  if(typeof insWsEnsureForm==='function'){try{insWsEnsureForm()}catch(e){console.warn('[insWsEnsureForm]',e)}}
 }
 function tocCloseForm(){
   var m=document.getElementById('toc-form-modal');if(m)m.classList.add('hidden');
@@ -981,6 +995,7 @@ function tocOpenDetail(id){
       list.map(function(x){
         return '<tr>'+fields.map(function(f){
           var v=x&&x[f.key]!=null?String(x[f.key]):'';
+          if(f.type==='product')v=(typeof insWsProductName==='function')?insWsProductName(v):v;
           return '<td>'+(v?tocEsc(v):'<span style="color:var(--text3)">—</span>')+'</td>';
         }).join('')+'</tr>';
       }).join('')+'</tbody></table></div>';
@@ -1020,6 +1035,7 @@ function tocOpenDetail(id){
     '<div class="toc-form-sec"><div class="toc-sec-title">🛡 保障状况（已有保单）</div>'+detailTable(TOC_POLICY_FIELDS,polList)+'</div>'+
     (r.notes?'<div class="toc-form-sec"><div class="toc-sec-title">💬 备注</div><div class="toc-detail-notes">'+tocEsc(r.notes)+'</div></div>':'');
   document.getElementById('toc-detail-modal').classList.remove('hidden');
+  if(typeof insWsEnsureForm==='function'){try{insWsEnsureForm()}catch(e){console.warn('[insWsEnsureForm]',e)}}
 }
 function tocCloseDetail(){
   var m=document.getElementById('toc-detail-modal');if(m)m.classList.add('hidden');
