@@ -159,7 +159,6 @@
  <div id="toc-screen" class="hidden">
   <div class="toc-tabs">
    <button class="toc-tab active" id="toc-tab-customers" onclick="tocSwitchTab('customers')">👥 个人客户</button>
-   <button class="toc-tab" id="toc-tab-plan" onclick="tocSwitchTab('plan')">📅 工作计划</button>
    <button class="toc-tab" id="toc-tab-analytics" onclick="tocSwitchTab('analytics')">📊 数据分析</button>
    <button class="toc-tab" id="toc-tab-domestic" onclick="tocSwitchTab('domestic')">🇨🇳 国内险</button>
    <button class="toc-tab" id="toc-tab-hk" onclick="tocSwitchTab('hk')">🇭🇰 港险</button>
@@ -182,7 +181,6 @@
    <div class="toc-grid" id="toc-grid"></div>
    <div class="empty hidden" id="toc-empty"><div class="empty-icon">👤</div>暂无 ToC 个人客户<br><span style="font-size:12px;color:var(--text3)">点击「＋ 新增客户」开始建档</span></div>
   </div>
-  <div id="toc-panel-plan" class="hidden"></div>
   <div id="toc-panel-analytics" class="hidden"></div>
   <div id="toc-panel-domestic" class="hidden"></div>
   <div id="toc-panel-hk" class="hidden"></div>
@@ -881,36 +879,6 @@
   <div class="modal-actions">
    <button class="btn-cancel" onclick="tocCloseDetail()">关闭</button>
    <button class="btn-save" onclick="tocEditFromDetail()">编辑</button>
-  </div>
- </div>
-</div>
-
-<!-- ToC 工作计划：跟进待办弹窗 -->
-<div class="modal-overlay hidden" id="toc-task-modal">
- <div class="modal-sheet toc-task-sheet">
-  <div class="sheet-head">
-   <h3 id="toc-task-title">新增跟进待办</h3>
-   <button type="button" class="sheet-close" onclick="tocPlanCloseTask()" aria-label="关闭弹窗">&times;</button>
-  </div>
-  <div class="sheet-body" id="toc-task-body"></div>
-  <div class="modal-actions">
-   <button class="btn-cancel" onclick="tocPlanCloseTask()">取消</button>
-   <button class="btn-save" onclick="tocPlanSaveTask()">保存</button>
-  </div>
- </div>
-</div>
-
-<!-- ToC 工作计划：目标设置弹窗 -->
-<div class="modal-overlay hidden" id="toc-goal-modal">
- <div class="modal-sheet toc-task-sheet">
-  <div class="sheet-head">
-   <h3 id="toc-goal-title">设置年度目标</h3>
-   <button type="button" class="sheet-close" onclick="tocPlanCloseGoals()" aria-label="关闭弹窗">&times;</button>
-  </div>
-  <div class="sheet-body" id="toc-goal-body"></div>
-  <div class="modal-actions">
-   <button class="btn-cancel" onclick="tocPlanCloseGoals()">取消</button>
-   <button class="btn-save" onclick="tocPlanSaveGoals()">保存目标</button>
   </div>
  </div>
 </div>
@@ -2400,10 +2368,9 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 <script src="js/modules/20-tender-news.js?v=84cd865f"></script>
 <script src="js/modules/21-insights.js?v=73bc3160"></script>
 <script src="js/modules/22-client-map.js?v=91e11c13"></script>
-<script src="js/modules/23-toc-crm.js?v=71603798"></script>
-<script src="js/modules/24-toc-plan.js?v=3a9abd42"></script>
+<script src="js/modules/23-toc-crm.js?v=12799d98"></script>
 <script src="js/modules/25-toc-analytics.js?v=8d5ff9b6"></script>
-<script src="js/modules/26-insurance-workspace.js?v=2b0d9cc4"></script>
+<script src="js/modules/26-insurance-workspace.js?v=e4535247"></script>
 
 
 <!-- ===== END service-view ===== -->

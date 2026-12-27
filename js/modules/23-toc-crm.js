@@ -490,7 +490,7 @@ function applyCrmMode(restoring){
   }
 }
 function tocSwitchTab(tab){
-  var panels={customers:'toc-panel-customers',plan:'toc-panel-plan',analytics:'toc-panel-analytics',
+  var panels={customers:'toc-panel-customers',analytics:'toc-panel-analytics',
     domestic:'toc-panel-domestic',hk:'toc-panel-hk',rules:'toc-panel-rules'};
   if(!panels[tab])tab='customers';
   Object.keys(panels).forEach(function(k){
@@ -498,7 +498,6 @@ function tocSwitchTab(tab){
     var t=document.getElementById('toc-tab-'+k);if(t)t.classList.toggle('active',k===tab);
   });
   if(tab==='rules')tocRenderRules();
-  else if(tab==='plan'&&typeof tocPlanEnter==='function')tocPlanEnter();
   else if(tab==='analytics'&&typeof tocAnalyticsRender==='function')tocAnalyticsRender();
   else if((tab==='domestic'||tab==='hk')&&typeof insWsEnter==='function')insWsEnter(tab);
 }
@@ -711,10 +710,7 @@ function tocRender(){
   var empty=document.getElementById('toc-empty');
   if(grid)grid.innerHTML=rows.map(tocCardHtml).join('');
   if(empty)empty.classList.toggle('hidden',rows.length>0);
-  // 客户数据变化后，联动刷新工作计划 / 数据分析页（若已启用且当前可见）
-  if(typeof tocOnCustomersChanged==='function'){
-    try{tocOnCustomersChanged()}catch(e){console.warn('[tocOnCustomersChanged]',e)}
-  }
+  // 客户数据变化后，联动刷新已打开的国内险 / 港险工作区面板
   if(typeof insWsOnCustomersChanged==='function'){
     try{insWsOnCustomersChanged()}catch(e){console.warn('[insWsOnCustomersChanged]',e)}
   }
